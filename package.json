@@ -1,0 +1,52 @@
+{
+  "name": "holdline",
+  "version": "0.1.0-alpha.1",
+  "description": "Hold the line on what your AI agents send out. A local MCP wrapper that holds outbound tool calls after an agent reads private or untrusted content, until a person approves them.",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ai-agents",
+    "prompt-injection",
+    "security",
+    "claude-code",
+    "lethal-trifecta"
+  ],
+  "homepage": "https://github.com/sahanaa0420/holdline#readme",
+  "bugs": {
+    "url": "https://github.com/sahanaa0420/holdline/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sahanaa0420/holdline.git"
+  },
+  "license": "Apache-2.0",
+  "author": "sahanaa0420",
+  "type": "module",
+  "bin": {
+    "holdline": "dist/src/cli.js"
+  },
+  "files": [
+    "dist/src",
+    "dist/demo",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test --disable-warning=ExperimentalWarning --test-timeout=60000 test/*.test.ts",
+    "demo": "node --disable-warning=ExperimentalWarning src/cli.ts demo",
+    "prepublishOnly": "npm run typecheck && npm test && rm -rf dist && npm run build"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "^5.9.3"
+  }
+}

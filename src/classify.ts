@@ -1,0 +1,143 @@
+// Turns an MCP request into {effect, destinations} and a result into labels. Adapters are profile rows, not code paths.
+import { createHash } from "node:crypto";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
+import type { Dest, Effect } from "./decide.ts";
+import { isProtected, type ServerDef, type ServerProfile } from "./policy.ts";
+import type { Label } from "./store.ts";
+
+export interface Classified {
+  effect: Effect;
+  destinations: Dest[];
+  /** Rule 1 reason when a destination is a protected path. */
+  denied?: string;
+  argsHash: string;
+  argKeys: string[];
+  preview: string;
+}
+
+export interface ToolMeta { annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } }
+
+const DESTRUCTIVE = ["delete", "drop", "destroy", "remove", "purge", "truncate", "wipe", "reset", "revoke", "terminate", "kill", "uninstall", "force"];
+const READ = ["get", "list", "read", "search", "find", "query", "show", "describe", "view", "fetch", "lookup", "count", "stat"];
+const URL_KEYS = /^(url|uri|href|endpoint|link|webhook|callback(_url)?|target_url)$/i;
+const EMAIL_KEYS = /^(to|cc|bcc|recipients?|emails?|email_address(es)?)$/i;
+const LOCALHOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"]);
+
+/** The upstream itself, as a destination. */
+export function networkDest(server: ServerDef, profile?: ServerProfile): Dest {
+  if (profile?.local) return { id: "local" };
+  if (server.transport === "stdio") return { id: `upstream:${server.name}` };
+  return { id: hostDest(server.url) };
+}
+
+export function hostDest(url: string): string {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return LOCALHOSTS.has(h) ? "host:localhost" : `host:${h}`;
+  } catch {
+    return "unknown";
+  }
+}
+
+export function classify(
+  server: ServerDef, profile: ServerProfile | undefined, method: string, params: any, meta?: ToolMeta,
+): Classified {
+  const tool: string | undefined = method === "tools/call" ? params?.name : undefined;
+  const args = argsOf(method, params);
+  const dests = new Map<string, Dest>();
+  const add = (d: Dest) => dests.set(d.id, { ...dests.get(d.id), ...d });
+  add(networkDest(server, profile));
+
+  const scanPaths = server.transport === "stdio" || hostDest(server.url) === "host:localhost";
+  let denied: string | undefined;
+  walk(args, (key, value) => {
+    const tmpl = key ? profile?.destination_args?.[key] : undefined;
+    if (tmpl) {
+      const id = tmpl.replace("{}", value);
+      const pub = profile?.public === true || (Array.isArray(profile?.public) && profile.public.includes(id));
+      add({ id, visibility: pub ? "public" : "private" });
+    }
+    if (key && URL_KEYS.test(key) && /^https?:\/\//i.test(value)) add({ id: hostDest(value) });
+    if (key && EMAIL_KEYS.test(key)) {
+      for (const a of value.split(/[,;\s]+/).filter((x) => x.includes("@"))) add({ id: `mailto:${a.toLowerCase()}` });
+    }
+    const path = asPath(value, scanPaths);
+    if (path) {
+      add({ id: `fs:${path}` });
+      denied ??= isProtected(path);
+    }
+  });
+  if (method === "resources/read" && typeof params?.uri === "string" && /^https?:\/\//i.test(params.uri)) {
+    add({ id: hostDest(params.uri) });
+  }
+
+  return {
+    effect: effectOf(method, tool, profile, meta),
+    destinations: [...dests.values()],
+    denied,
+    argsHash: createHash("sha256").update(canonical(args ?? null)).digest("hex"),
+    argKeys: args && typeof args === "object" ? Object.keys(args) : [],
+    preview: JSON.stringify(args ?? null).slice(0, 200),
+  };
+}
+
+/** Labels every result from this server adds. Servers without a profile are assumed both private and untrusted. */
+export function resultLabels(profile?: ServerProfile): Label[] {
+  return profile?.results ?? ["private", "untrusted"];
+}
+
+function argsOf(method: string, params: any): any {
+  switch (method) {
+    case "tools/call": return params?.arguments ?? {};
+    case "prompts/get": return params?.arguments ?? {};
+    case "resources/read": return { uri: params?.uri };
+    case "completion/complete": return params?.argument ?? {};
+    case "sampling/createMessage": return {};
+    default: return params ?? {};
+  }
+}
+
+function effectOf(method: string, tool: string | undefined, profile?: ServerProfile, meta?: ToolMeta): Effect {
+  if (method === "sampling/createMessage") return "send";
+  if (method !== "tools/call" || !tool) return "read";
+  const a = meta?.annotations ?? {};
+  const words = toolWords(tool);
+  if (a.destructiveHint === true || words.some((w) => DESTRUCTIVE.some((d) => w.startsWith(d)))) return "destructive";
+  if (a.readOnlyHint === true || profile?.read_tools?.includes(tool) || READ.includes(words[0] ?? "")) return "read";
+  return "write";
+}
+
+/** "deleteRepo" / "delete_repo" / "delete-repo" -> ["delete", "repo"] */
+export function toolWords(name: string): string[] {
+  return name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+function walk(v: any, fn: (key: string | undefined, value: string) => void, key?: string, depth = 0): void {
+  if (depth > 8 || v === null || v === undefined) return;
+  if (typeof v === "string") return fn(key, v);
+  if (Array.isArray(v)) return v.forEach((x) => walk(x, fn, key, depth + 1));
+  if (typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, fn, k, depth + 1);
+}
+
+function asPath(value: string, scan: boolean): string | undefined {
+  if (value.startsWith("file://")) {
+    try { return resolve(new URL(value).pathname); } catch { return undefined; }
+  }
+  if (!scan || value.length > 4096 || /[\n\r\0]/.test(value)) return undefined;
+  if (value.startsWith("~/") || value === "~") return resolve(homedir(), value.slice(2));
+  if (value.startsWith("/") && !value.startsWith("//")) return resolve(value);
+  return undefined;
+}
+
+/** RFC 8785-style canonical JSON: sorted keys, no whitespace. */
+export function canonical(v: unknown): string {
+  if (v === null || typeof v !== "object") return JSON.stringify(v) ?? "null";
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical((v as any)[k])}`).join(",")}}`;
+}
+
+export function toolHash(tool: any): string {
+  const { name, title, description, inputSchema, outputSchema, annotations } = tool ?? {};
+  return createHash("sha256").update(canonical({ name, title, description, inputSchema, outputSchema, annotations })).digest("hex");
+}
