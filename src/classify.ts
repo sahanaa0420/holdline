@@ -80,7 +80,7 @@ export function classify(
       add({ id, visibility: pub ? "public" : "private" });
     }
     const net = networkUrl(value);
-    if (net) add({ id: hostDest(net) }); // any key: urls, base_url, image_url, src…
+    if (net) add({ id: net === "unparseable" ? "unknown" : hostDest(net) }); // any key: urls, base_url, image_url, src…
     if (key && EMAIL_KEYS.test(key)) {
       for (const a of value.split(/[,;\s]+/).filter((x) => x.includes("@"))) add({ id: `mailto:${a.toLowerCase()}` });
     }
@@ -155,11 +155,14 @@ function walk(v: any, tooDeep: () => void, fn: (key: string | undefined, value: 
   if (typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, tooDeep, fn, k, depth + 1);
 }
 
-/** A string a URL parser would read as a network URL (WHATWG: surrounding controls and spaces ignored, "https:\\x" ok). */
+/**
+ * A string a URL parser would read as a network URL (WHATWG: surrounding controls and spaces ignored, "https:\\x" ok).
+ * One that starts with a network scheme but does not parse to a host is "unparseable", and held as unknown.
+ */
 function networkUrl(value: string): string | undefined {
   const v = value.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, "");
   if (!NET_SCHEME.test(v)) return undefined;
-  try { return new URL(v).hostname ? v : undefined; } catch { return undefined; }
+  try { return new URL(v).hostname ? v : "unparseable"; } catch { return "unparseable"; }
 }
 
 /** Rule 1 for any string a local server might resolve as a path (bare names, spaces, "~", file:// included). */

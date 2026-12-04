@@ -146,6 +146,9 @@ test("code review: URLs under any key and in WHATWG-tolerated forms are destinat
   assert.deepEqual(hostIds({ a: "  https://spaced.example" }), ["host:spaced.example"]);
   assert.deepEqual(hostIds({ a: "wss://socket.example" }), ["host:socket.example"]);
   assert.deepEqual(hostIds({ note: "see https://x.example for details" }), [], "prose mentioning a URL is not a request target");
+  const all = (args: object) => ids(classify(f, { local: true }, "tools/call", call("fetch", args)));
+  assert.ok(all({ url: "https://" }).includes("unknown"), "a network URL that does not parse is held (security review)");
+  assert.ok(all({ url: "http://[bad" }).includes("unknown"));
 });
 
 test("code review: loopback in every spelling is localhost", () => {
