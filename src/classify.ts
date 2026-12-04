@@ -65,10 +65,9 @@ export function classify(
       for (const a of value.split(/[,;\s]+/).filter((x) => x.includes("@"))) add({ id: `mailto:${a.toLowerCase()}` });
     }
     const path = asPath(value, scanPaths, cwd);
-    if (path) {
-      add({ id: `fs:${path}` });
-      denied ??= isProtected(path);
-    }
+    if (path) add({ id: `fs:${path}` });
+    // Protection is broader than labeling: for a local server, ANY string could be read as a path by it.
+    if (scanPaths && !denied) denied = protectedTarget(value, cwd);
   });
   if (method === "resources/read" && typeof params?.uri === "string" && /^https?:\/\//i.test(params.uri)) {
     add({ id: hostDest(params.uri) });
@@ -120,6 +119,20 @@ function walk(v: any, fn: (key: string | undefined, value: string) => void, key?
   if (typeof v === "string") return fn(key, v);
   if (Array.isArray(v)) return v.forEach((x) => walk(x, fn, key, depth + 1));
   if (typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, fn, k, depth + 1);
+}
+
+/** Rule 1 for any string a local server might resolve as a path (bare names, spaces, "~", file:// included). */
+function protectedTarget(value: string, cwd: string): string | undefined {
+  if (!value || value.length > 4096 || value.includes("\0")) return undefined; // longer than any real path
+  const candidates = [value.startsWith("~") ? resolve(homedir(), value.replace(/^~\/?/, "")) : resolve(cwd, value)];
+  if (value.startsWith("file://")) {
+    try { candidates.push(resolve(decodeURIComponent(new URL(value).pathname))); } catch { /* not a URL */ }
+  }
+  for (const c of candidates) {
+    const hit = isProtected(c);
+    if (hit) return hit;
+  }
+  return undefined;
 }
 
 /** Strings a local server could treat as a file path: absolute ("/", "//"), home ("~"), or relative with a separator. */

@@ -46,6 +46,14 @@ test("protected-path bypass attempts are caught: //, relative, mixed case, symli
   symlinkSync(home, join(work, "innocent"));
   assert.ok(denied(join(work, "innocent", "holdline.db")), "symlink into holdline's home");
   assert.equal(denied("notes/today.md"), undefined, "an ordinary relative path is fine");
+  // Strings that do not look like paths, checked for protection anyway (security review):
+  const inHome: ServerDef = { name: "files", transport: "stdio", command: "x", cwd: home };
+  const deniedIn = (v: string) => classify(inHome, { local: true }, "tools/call", call("read_file", { name: v })).denied;
+  assert.ok(deniedIn("holdline.db"), "bare file name in a server whose cwd is holdline's home");
+  assert.ok(denied(join(home, "a b.txt")), "path with a space");
+  assert.ok(denied("~/" + home.slice(homedir().length + 1) + "/a b.txt"), "home-relative path with a space");
+  assert.ok(denied("holdline.yaml"), "a policy file by bare name");
+  assert.equal(denied("just some note text"), undefined, "ordinary text is not a protected path");
 });
 
 test("a protected path is rule-1 denied", () => {
