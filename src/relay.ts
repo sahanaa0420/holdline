@@ -283,7 +283,7 @@ export function choicesFor(d: Decision, clientName: string): Choice[] {
   const scope = PER_CONVERSATION.has(clientName) ? "this conversation" : "this app session";
   const ids = d.culprits.map((c) => c.id);
   const base: Choice[] = [{ label: "Deny", kind: "deny" }, { label: "Allow once", kind: "once" }];
-  if (d.rule === 3) return base;
+  if (d.rule === 3 || ids.includes("unknown")) return base; // "unknown" is never granted: only a one-time release can apply
   if (d.rule === 2) return [...base, { label: `Allow publishing to ${ids.join(", ")} for ${scope}`, kind: "task" }];
   const out: Choice[] = [...base, { label: `Allow ${ids.join(", ")} for ${scope}`, kind: "task" }];
   if (ids.length && ids.every((id) => /^(host:|upstream:|mailto:)/.test(id))) {

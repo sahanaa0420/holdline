@@ -99,6 +99,13 @@ test("Always allow marks an upstream local-only in the global policy", async () 
   assert.equal(view(r.store, "").servers.srv?.local, true);
 });
 
+test("an unknown destination is offered only Deny and Allow once (it can never be granted)", async () => {
+  const r = await rig({ dialog: async () => "Deny" });
+  const { choicesFor } = await import("../src/relay.ts");
+  assert.deepEqual(choicesFor({ action: "hold", rule: 5, culprits: [{ id: "unknown" }], reason: "" }, "claude-code").map((c) => c.label), ["Deny", "Allow once"]);
+  void r;
+});
+
 test("a protected path is denied without a dialog", async () => {
   const r = await rig({ profile: { local: true }, start: "empty" });
   const res: any = await r.client.callTool({ name: "post", arguments: { path: join(process.env.HOLDLINE_HOME!, "holdline.db") } });

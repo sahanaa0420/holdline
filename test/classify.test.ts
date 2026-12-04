@@ -54,12 +54,22 @@ test("protected-path bypass attempts are caught: //, relative, mixed case, symli
   assert.ok(denied("~/" + home.slice(homedir().length + 1) + "/a b.txt"), "home-relative path with a space");
   assert.ok(denied("holdline.yaml"), "a policy file by bare name");
   assert.equal(denied("just some note text"), undefined, "ordinary text is not a protected path");
+  // Parser differentials (security review): padding, URL case, ~user, file:// to any server.
+  assert.ok(denied("./".repeat(3000) + home.slice(1).replace(/^/, "/").replace(/^\//, "/") + "/holdline.db") || denied("/" + "./".repeat(3000) + home.slice(1) + "/holdline.db"), "padding collapses to a short path");
+  assert.ok(denied("FILE://" + home + "/holdline.db"), "file: scheme in any case");
+  assert.ok(denied("file://" + home.replace(/\.holdline/, "%2Eholdline") + "/holdline.db"), "percent-encoded file URL");
+  const user = homedir().split("/").pop()!;
+  assert.ok(denied(`~${user}/` + home.slice(homedir().length + 1) + "/holdline.db"), "~user form");
+  const remoteSrv: ServerDef = { name: "r", transport: "http", url: "https://mcp.example.com" };
+  assert.ok(classify(remoteSrv, undefined, "tools/call", call("read", { uri: "file://" + home + "/holdline.db" })).denied, "file:// is checked for remote servers too");
 });
 
 test("localhost HTTP server: its cwd is unknown, so traversal is held and protection checks likely bases (security review)", () => {
   const web: ServerDef = { name: "notes", transport: "http", url: "http://127.0.0.1:27123/mcp/" };
   const c = (v: string, prof: object = { local: true }) => classify(web, prof as any, "tools/call", call("write", { path: v }));
-  assert.deepEqual(ids(c("notes/today.md")), ["local"], "app-relative paths pass without an fs destination");
+  assert.ok(ids(c("notes/today.md")).includes("unknown"), "relative path with an unknown cwd fails closed (security review)");
+  assert.deepEqual(ids(c("notes/today.md", { local: true, app_paths: true })), ["local"], "a server declared app_paths (e.g. a vault) passes");
+  assert.ok(ids(c("notes/today.md", { local: true, cwd: "relative/dir" })).includes("unknown"), "a non-absolute cwd is ignored");
   assert.ok(ids(c("../../etc/passwd")).includes("unknown"), "traversal relative to an unknown cwd is held");
   const home = process.env.HOLDLINE_HOME!;
   assert.ok(c(home.slice(homedir().length + 1) + "/holdline.db").denied, "relative to a home-directory cwd is still protected");

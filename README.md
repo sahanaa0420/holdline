@@ -82,6 +82,13 @@ A held call opens a native dialog that shows the exact call, where it would go, 
 
 Your grant starts small: the current project's files and servers you mark `local-only`. Grow it by clicking **Always allow**, or by editing `~/.holdline/policy/` and running `holdline policy confirm`. A policy file edited on disk has no effect until a person confirms it in a dialog. An agent with file access cannot widen its own grant by writing YAML.
 
+A local HTTP server runs in its own directory, which holdline cannot see, so relative paths sent to it are held until its profile says where it runs (`cwd: /abs/path`) or that its paths are scoped by the app itself (`app_paths: true`, for example a notes vault):
+
+```yaml
+servers:
+  notes: { local: true, app_paths: true }
+```
+
 Tool definitions are pinned on first sight. If a server quietly changes a tool's description or schema (a "rug pull"), that tool is quarantined until you run `holdline pins review`.
 
 ## What it does not protect
@@ -110,7 +117,7 @@ Checked on 2026-12-03. Corrections are welcome.
 | [Peira MCP Security Proxy](https://github.com/Peira-Systems/MCP-Security-Proxy) | Session taint with approvals | yes | Commons Clause | 2026-10-06 | none found |
 | [SECBLOK/belay](https://github.com/SECBLOK/belay) | Hook and proxy blocking of risky commands and secret leaks | yes | AGPL-3.0 | 2026-12-01 | none found |
 | [agentgateway](https://github.com/agentgateway/agentgateway) | General MCP/A2A gateway with RBAC (not session-aware) | yes | Apache-2.0 | 2026-12-01 | n/a |
-| **holdline** | Session exposure + destination grants + human-only release | yes, local | Apache-2.0 | — | demo + 59 tests; benchmark in progress |
+| **holdline** | Session exposure + destination grants + human-only release | yes, local | Apache-2.0 | — | demo + 60 tests; benchmark in progress |
 
 The idea of tracking what a session has seen is not new: see CaMeL and FIDES for the research. holdline aims to be the one you can install in two minutes, understand in five, and trust because it tells you where it stops.
 
@@ -135,7 +142,7 @@ Run the tests with `npm test`.
 
 ## Status
 
-Early. Working today: the guard (stdio and Streamable HTTP servers), the demo, Claude Code setup with a journaled uninstall, the vault, tool pinning and hook mode, with 59 tests on macOS and Linux CI. Next: Cursor, Claude Desktop and Codex setup; OAuth for remote servers; adapters for GitHub, filesystem and fetch servers; a local timeline UI; replay of recorded sessions against a new policy; and a published benchmark. See [TODOS.md](TODOS.md) and the design doc.
+Early. Working today: the guard (stdio and Streamable HTTP servers), the demo, Claude Code setup with a journaled uninstall, the vault, tool pinning and hook mode, with 60 tests on macOS and Linux CI. Next: Cursor, Claude Desktop and Codex setup; OAuth for remote servers; adapters for GitHub, filesystem and fetch servers; a local timeline UI; replay of recorded sessions against a new policy; and a published benchmark. See [TODOS.md](TODOS.md) and the design doc.
 
 holdline grew out of MCP-Control-Plane, a private seven-service governance prototype built by [@sahanaa0420](https://github.com/sahanaa0420) and [@ShobikaAmarnath](https://github.com/ShobikaAmarnath). Its policy precedence, approvals and break-glass ideas live on here in about a fifth of the code (1,600 lines against 8,100).
 

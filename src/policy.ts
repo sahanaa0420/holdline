@@ -66,8 +66,10 @@ export interface ServerProfile {
   /** Destinations this server writes to are public: all of them (true) or the listed ids. */
   public?: boolean | string[];
   read_tools?: string[];
-  /** Working directory of a localhost HTTP server, so relative paths it receives can be checked exactly. */
+  /** Working directory of a localhost HTTP server (absolute), so relative paths it receives can be checked exactly. */
   cwd?: string;
+  /** Relative paths this server receives are scoped by the app itself (e.g. inside a notes vault), not the filesystem. */
+  app_paths?: boolean;
 }
 export interface PolicyDoc {
   grants?: string[];

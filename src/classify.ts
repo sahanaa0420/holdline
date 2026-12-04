@@ -1,7 +1,8 @@
 // Turns an MCP request into {effect, destinations} and a result into labels. Adapters are profile rows, not code paths.
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Dest, Effect } from "./decide.ts";
 import { isProtected, type ServerDef, type ServerProfile } from "./policy.ts";
 import type { Label } from "./store.ts";
@@ -53,7 +54,8 @@ export function classify(
   const scanPaths = server.transport === "stdio" || hostDest(server.url) === "host:localhost";
   // A stdio server runs where holdline starts it. A localhost HTTP server runs in its own directory, unknown unless
   // its profile says: relative paths are then checked against every likely base, and traversal is held as unknown.
-  const cwd: string | undefined = server.transport === "stdio" ? server.cwd || process.cwd() : profile?.cwd;
+  const declared = profile?.cwd && isAbsolute(profile.cwd) ? profile.cwd : undefined;
+  const cwd: string | undefined = server.transport === "stdio" ? server.cwd || process.cwd() : declared;
   const bases = cwd ? [cwd] : [homedir(), process.cwd()];
   let denied: string | undefined;
   walk(args, (key, value) => {
@@ -68,8 +70,11 @@ export function classify(
       for (const a of value.split(/[,;\s]+/).filter((x) => x.includes("@"))) add({ id: `mailto:${a.toLowerCase()}` });
     }
     const path = asPath(value, scanPaths, cwd);
-    if (path) add({ id: `fs:${path}` });
-    else if (scanPaths && !cwd && /(^|\/)\.\.(\/|$)/.test(value) && !value.includes("://")) add({ id: "unknown" });
+    if (path) {
+      add({ id: `fs:${path}` });
+      denied ??= isProtected(path); // file:// included, whatever the server
+    }
+    else if (scanPaths && !cwd && !profile?.app_paths && isRelativePath(value)) add({ id: "unknown" }); // fail closed
     // Protection is broader than labeling: for a local server, ANY string could be read as a path by it.
     if (scanPaths && !denied) denied = protectedTarget(value, bases);
   });
@@ -127,25 +132,46 @@ function walk(v: any, fn: (key: string | undefined, value: string) => void, key?
 
 /** Rule 1 for any string a local server might resolve as a path (bare names, spaces, "~", file:// included). */
 function protectedTarget(value: string, bases: string[]): string | undefined {
-  if (!value || value.length > 4096 || value.includes("\0")) return undefined; // longer than any real path
-  const candidates = value.startsWith("~") ? [resolve(homedir(), value.replace(/^~\/?/, ""))] : bases.map((b) => resolve(b, value));
-  if (value.startsWith("file://")) {
-    try { candidates.push(resolve(decodeURIComponent(new URL(value).pathname))); } catch { /* not a URL */ }
-  }
+  if (!value || value.includes("\0")) return undefined;
+  const candidates = bases.map((b) => resolve(b, value)); // a server may resolve against its cwd whatever the prefix
+  const home = tildePath(value);
+  if (home) candidates.push(home);
+  const url = filePath(value);
+  if (url) candidates.push(url);
   for (const c of candidates) {
+    if (c.length > 4096) continue; // resolved (so "./././…" padding is already collapsed): no OS opens a longer path
     const hit = isProtected(c);
     if (hit) return hit;
   }
   return undefined;
 }
 
+/** A relative path a server could open from its own (unknown) working directory. */
+function isRelativePath(value: string): boolean {
+  return !value.includes("://") && !/[\s\0]/.test(value) && !value.startsWith("/") && !value.startsWith("~")
+    && (value.startsWith("./") || value.startsWith("../") || value.includes("/"));
+}
+
+/** "~" and "~/x" are this user's home; "~alice/x" is alice's (sibling of this home, as shells resolve it). */
+function tildePath(value: string): string | undefined {
+  const m = /^~([^/]*)(?:\/(.*))?$/s.exec(value);
+  if (!m) return undefined;
+  return resolve(m[1] ? join(dirname(homedir()), m[1]) : homedir(), m[2] ?? "");
+}
+
+/** file: URLs parsed the way Node does (any case, percent-decoded). */
+function filePath(value: string): string | undefined {
+  if (!/^file:/i.test(value)) return undefined;
+  try { return resolve(fileURLToPath(new URL(value))); } catch { return undefined; }
+}
+
 /** Strings a local server could treat as a file path: absolute ("/", "//"), home ("~"), or relative with a separator. */
 function asPath(value: string, scan: boolean, cwd: string | undefined): string | undefined {
-  if (value.startsWith("file://")) {
-    try { return resolve(decodeURIComponent(new URL(value).pathname)); } catch { return undefined; }
-  }
-  if (!scan || value.length > 4096 || /[\n\r\0]/.test(value) || value.includes("://")) return undefined;
-  if (value.startsWith("~/") || value === "~") return resolve(homedir(), value.slice(2));
+  const url = filePath(value);
+  if (url) return url;
+  if (!scan || /[\n\r\0]/.test(value) || value.includes("://")) return undefined;
+  const home = tildePath(value);
+  if (home) return home;
   if (value.startsWith("/")) return resolve(value);
   if (cwd && !/\s/.test(value) && (value.startsWith("./") || value.startsWith("../") || value.includes("/"))) return resolve(cwd, value);
   return undefined;

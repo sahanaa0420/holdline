@@ -38,11 +38,13 @@ export class Store {
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(path);
-    // busy_timeout must be armed before WAL: concurrent cold opens otherwise fail with "database is locked".
+    // busy_timeout must be armed before WAL. Even then, switching to WAL and creating the schema on a brand-new file
+    // can return "database is locked" without waiting when several processes start together (every MCP server of a
+    // client launches at once), so first-time setup retries with backoff and the schema goes in one IMMEDIATE tx.
     this.db.exec("PRAGMA busy_timeout = 5000");
-    this.db.exec("PRAGMA journal_mode = WAL");
+    retryLocked(() => this.db.exec("PRAGMA journal_mode = WAL"));
     this.db.exec("PRAGMA synchronous = NORMAL");
-    this.db.exec(SCHEMA);
+    retryLocked(() => this.tx(() => this.db.exec(SCHEMA)));
   }
 
   /** Serialized write transaction across processes. Throws (and rolls back) on any failure. */
@@ -198,6 +200,17 @@ export class Store {
   }
 
   close(): void { this.db.close(); }
+}
+
+/** Retry an operation that failed with SQLITE_BUSY ("database is locked") for up to 5 s, with jittered backoff. */
+function retryLocked(fn: () => void, budgetMs = 5000): void {
+  const deadline = Date.now() + budgetMs;
+  for (let wait = 10; ; wait = Math.min(wait * 2, 200)) {
+    try { return fn(); } catch (err) {
+      if (!/locked|busy/i.test(String((err as Error)?.message)) || Date.now() > deadline) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait + Math.random() * wait);
+    }
+  }
 }
 
 export function sortLabels(labels: Label[]): Label[] {
