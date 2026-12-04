@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import { classify, resultLabels, toolHash, type Classified, type ToolMeta } from "./classify.ts";
-import { decide, denyMessage, failClosedMessage, type Decision } from "./decide.ts";
+import { decide, denyMessage, failClosedMessage, matches, type Decision } from "./decide.ts";
 import type { DialogFn } from "./dialog.ts";
 import { editScope, globalScope, projectScope, validRoot, view, type ServerDef } from "./policy.ts";
 import type { Label, Store, Task } from "./store.ts";
@@ -65,6 +65,7 @@ export async function runRelay(o: RelayOptions): Promise<void> {
   }
 
   let taskReady: Promise<Task> | undefined;
+  // A failed setup (for example a locked database) is not memoized: the next guarded call retries it.
   const ensureTask = () => (taskReady ??= (async () => {
     let dir = o.cwd;
     if (clientHasRoots) {
@@ -80,7 +81,7 @@ export async function runRelay(o: RelayOptions): Promise<void> {
     task = store.task({ client: clientName, root, clientPid: o.clientPid }, start);
     log(`task ${task.id} client=${clientName} root=${root || "(none)"} exposure=${task.exposure.join(",") || "none"}`);
     return task;
-  })());
+  })().catch((err) => { taskReady = undefined; throw err; }));
 
   /** Rules plus grants for this task, read inside the caller's transaction. */
   function decideNow(t: Task, c: Classified, denied: string | undefined): { d: Decision; exposure: Label[]; version: string } {
@@ -98,7 +99,6 @@ export async function runRelay(o: RelayOptions): Promise<void> {
   /** Client → upstream request on a guarded method, or upstream → client sampling request. */
   async function guard(m: Msg, direction: "out" | "sampling"): Promise<void> {
     const started = performance.now();
-    const t = await ensureTask();
     const method: string = m.method;
     const tool: string | undefined = method === "tools/call" ? m.params?.name : undefined;
     const reply = direction === "out" ? toClient : toUpstream;
@@ -108,6 +108,8 @@ export async function runRelay(o: RelayOptions): Promise<void> {
         ? { jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text }], isError: true } }
         : { jsonrpc: "2.0", id: m.id, error: { code: -32001, message: text } },
     );
+    let t: Task;
+    try { t = await ensureTask(); } catch (err) { log(`task: ${err}`); return void blocked(failClosedMessage(err)); }
 
     /** Classification depends on policy (profiles, deny list), so it is redone after any policy change. */
     const classifyNow = (): { c: Classified; denied?: string } => {
@@ -117,7 +119,7 @@ export async function runRelay(o: RelayOptions): Promise<void> {
       if (tool && store.getPin(server.name, tool)?.status === "quarantined") {
         denied ??= `tool "${tool}" changed since it was pinned; review it with: holdline pins review ${server.name}`;
       }
-      const explicit = c.destinations.find((d) => pv.deny.includes(d.id));
+      const explicit = c.destinations.find((d) => matches(d.id, pv.deny)); // same matcher as grants: prefixes, wildcards
       if (explicit) denied ??= `${explicit.id} is denied by policy`;
       return { c, denied };
     };
@@ -151,7 +153,8 @@ export async function runRelay(o: RelayOptions): Promise<void> {
 
     // ---- hold: the decision row is committed; no transaction is open while a person decides.
     const ac = new AbortController();
-    held.set(key(m.id), ac);
+    const holdKey = `${direction}:${key(m.id)}`; // client requests and upstream sampling requests have separate id spaces
+    held.set(holdKey, ac);
     const token = m.params?._meta?.progressToken;
     let n = 0;
     const keepAlive = direction === "out" && token !== undefined
@@ -161,7 +164,8 @@ export async function runRelay(o: RelayOptions): Promise<void> {
     try {
       for (let round = 0; ; round++) {
         if (round === MAX_PROMPTS) throw new Error(`still held after ${MAX_PROMPTS} answers`);
-        const choices = choicesFor(d, clientName);
+        const prof = view(store, root).servers[server.name];
+        const choices = choicesFor(d, clientName, { hasRoot: !!root, server: server.name, appPathsOffer: server.transport === "http" && !prof?.cwd && !prof?.app_paths });
         const answer = await o.dialog({ title: "holdline", message: dialogText(server, method, tool, c, d, exposure), choices: choices.map((x) => x.label), timeoutSec: holdTimeoutSec, signal: ac.signal });
         if (ac.signal.aborted) return void done("cancelled");
         const choice = choices.find((x) => x.label === answer);
@@ -170,8 +174,15 @@ export async function runRelay(o: RelayOptions): Promise<void> {
           return void blocked(denyMessage(d, exposure, answer === null ? "timeout" : "denied"));
         }
         if (choice.kind === "task") store.tx(() => store.addTaskGrants(t.id, d.culprits.map((x) => x.id), d.rule === 2 ? "public" : "dest"));
-        if (choice.kind === "always") {
-          allowAlways(d.culprits.map((x) => x.id));
+        if (choice.kind === "always" || choice.kind === "app_paths") {
+          try {
+            if (choice.kind === "always") allowAlways(d.culprits.map((x) => x.id));
+            else editScope(store, globalScope(), (doc) => { doc.servers ??= {}; doc.servers[server.name] = { ...doc.servers[server.name], app_paths: true }; });
+          } catch (e) {
+            // The policy has edits waiting for confirmation: never overwrite them. Allow for this conversation instead.
+            log(`always: ${e}`);
+            store.tx(() => store.addTaskGrants(t.id, d.culprits.map((x) => x.id).filter((id) => !id.startsWith("unknown")), "dest"));
+          }
           ({ c, denied } = classifyNow());
         }
         const next = store.tx(() => decideNow(t, c, denied));
@@ -188,7 +199,7 @@ export async function runRelay(o: RelayOptions): Promise<void> {
       return void blocked(failClosedMessage(err));
     } finally {
       if (keepAlive) clearInterval(keepAlive);
-      held.delete(key(m.id));
+      held.delete(holdKey);
     }
   }
 
@@ -217,7 +228,7 @@ export async function runRelay(o: RelayOptions): Promise<void> {
     }
     if (m.method) {
       if (m.method === "notifications/cancelled") {
-        const h = held.get(key(m.params?.requestId));
+        const h = held.get(`out:${key(m.params?.requestId)}`);
         if (h) return void h.abort(); // never reached the upstream
       }
       toUpstream(m);
@@ -233,6 +244,10 @@ export async function runRelay(o: RelayOptions): Promise<void> {
     if (m.id !== undefined && m.method) {
       if (m.method === "sampling/createMessage") return guard(m, "sampling");
       return void toClient(m);
+    }
+    if (m.method === "notifications/cancelled") {
+      const h = held.get(`sampling:${key(m.params?.requestId)}`);
+      if (h) return void h.abort(); // a held sampling request never reached the client
     }
     if (m.method) return void toClient(m);
     const k = key(m.id);
@@ -277,31 +292,47 @@ export async function runRelay(o: RelayOptions): Promise<void> {
   await closed;
 }
 
-interface Choice { label: string; kind: "deny" | "once" | "task" | "always" }
+interface Choice { label: string; kind: "deny" | "once" | "task" | "always" | "app_paths" }
 
-export function choicesFor(d: Decision, clientName: string): Choice[] {
+/** Text from arguments, made safe to show: no control characters or line breaks to forge dialog lines, bounded length. */
+export function shown(s: string, max = 120): string {
+  const clean = s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "\u2423");
+  return clean.length > max ? clean.slice(0, max - 1) + "…" : clean;
+}
+
+export function choicesFor(d: Decision, clientName: string, o: { hasRoot?: boolean; server?: string; appPathsOffer?: boolean } = {}): Choice[] {
   const scope = PER_CONVERSATION.has(clientName) ? "this conversation" : "this app session";
   const ids = d.culprits.map((c) => c.id);
+  const list = ids.map((i) => shown(i, 60)).join(", ");
   const base: Choice[] = [{ label: "Deny", kind: "deny" }, { label: "Allow once", kind: "once" }];
   if (d.rule === 3 || ids.includes("unknown")) return base; // "unknown" is never granted: only a one-time release can apply
-  if (d.rule === 2) return [...base, { label: `Allow publishing to ${ids.join(", ")} for ${scope}`, kind: "task" }];
-  const out: Choice[] = [...base, { label: `Allow ${ids.join(", ")} for ${scope}`, kind: "task" }];
+  if (ids.some((i) => i.startsWith("unknown:"))) {
+    // Relative paths sent to an HTTP server whose directory holdline cannot see. One click can declare them app paths.
+    return ids.every((i) => i === "unknown:relative") && o.appPathsOffer && o.server
+      ? [...base, { label: `Always treat ${shown(o.server, 40)}'s relative paths as app paths, not files`, kind: "app_paths" }]
+      : base;
+  }
+  if (d.rule === 2) return [...base, { label: `Allow publishing to ${list} for ${scope}`, kind: "task" }];
+  const out: Choice[] = [...base, { label: `Allow ${list} for ${scope}`, kind: "task" }];
   if (ids.length && ids.every((id) => /^(host:|upstream:|mailto:)/.test(id))) {
-    const what = ids.every((id) => id.startsWith("upstream:")) ? `Always allow ${ids.map((i) => i.slice(9)).join(", ")} (local-only)` : `Always allow ${ids.join(", ")} for this project`;
+    // The label names the scope the click really writes: upstream profiles are global, and with no project so is a grant.
+    const what = ids.every((id) => id.startsWith("upstream:"))
+      ? `Always allow ${ids.map((i) => shown(i.slice(9), 40)).join(", ")} everywhere (local-only)`
+      : `Always allow ${list} ${o.hasRoot ? "for this project" : "everywhere"}`;
     out.push({ label: what, kind: "always" });
   }
   return out;
 }
 
 function dialogText(server: ServerDef, method: string, tool: string | undefined, c: Classified, d: Decision, exposure: Label[]): string {
-  const what = tool ? `${server.name} → ${tool}` : `${server.name} → ${method}`;
-  const to = (d.culprits.length ? d.culprits : c.destinations).map((x) => x.id + (x.visibility === "public" ? " (public)" : "")).join(", ");
+  const what = tool ? `${server.name} → ${shown(tool, 60)}` : `${server.name} → ${method}`;
+  const to = (d.culprits.length ? d.culprits : c.destinations).map((x) => shown(x.id, 80) + (x.visibility === "public" ? " (public)" : "")).join(", ");
   const seen = exposure.length ? exposure.map((l) => (l === "private" ? "private data" : "untrusted content")).join(" and ") : "nothing yet";
   return [
     `An AI agent wants to call ${what}.`,
     `Sends to: ${to}`,
     `This session has read: ${seen}.`,
     `Rule ${d.rule}: ${d.reason}.`,
-    `Arguments: ${c.preview}`,
+    `Arguments: ${shown(c.preview, 200)}`,
   ].join("\n");
 }

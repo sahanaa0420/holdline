@@ -160,17 +160,19 @@ export class Store {
     return r ? { hash: r.hash, def: r.def, status: r.status, pendingHash: r.pending_hash, pendingDef: r.pending_def } : undefined;
   }
 
-  quarantined(server?: string): { server: string; tool: string; def: string; pendingDef: string }[] {
+  quarantined(server?: string): { server: string; tool: string; def: string; pendingDef: string; pendingHash: string }[] {
     const rows = server
-      ? this.db.prepare("SELECT server, tool, def, pending_def FROM pins WHERE status = 'quarantined' AND server = ?").all(server)
-      : this.db.prepare("SELECT server, tool, def, pending_def FROM pins WHERE status = 'quarantined'").all();
-    return (rows as any[]).map((r) => ({ server: r.server, tool: r.tool, def: r.def, pendingDef: r.pending_def }));
+      ? this.db.prepare("SELECT server, tool, def, pending_def, pending_hash FROM pins WHERE status = 'quarantined' AND server = ?").all(server)
+      : this.db.prepare("SELECT server, tool, def, pending_def, pending_hash FROM pins WHERE status = 'quarantined'").all();
+    return (rows as any[]).map((r) => ({ server: r.server, tool: r.tool, def: r.def, pendingDef: r.pending_def, pendingHash: r.pending_hash }));
   }
 
-  acceptPins(server: string, now = Date.now()): number {
-    return Number(this.db.prepare(
-      "UPDATE pins SET hash = pending_hash, def = pending_def, status = 'ok', pending_hash = NULL, pending_def = NULL, ts = ? WHERE server = ? AND status = 'quarantined'",
-    ).run(now, server).changes);
+  /** Accept only the (tool, pending hash) pairs a person saw; a definition that changed since stays quarantined. */
+  acceptPins(server: string, shown: { tool: string; hash: string | null }[], now = Date.now()): number {
+    const stmt = this.db.prepare(
+      "UPDATE pins SET hash = pending_hash, def = pending_def, status = 'ok', pending_hash = NULL, pending_def = NULL, ts = ? WHERE server = ? AND tool = ? AND status = 'quarantined' AND pending_hash = ?",
+    );
+    return this.tx(() => shown.reduce((n, p) => n + (p.hash ? Number(stmt.run(now, server, p.tool, p.hash).changes) : 0), 0));
   }
 
   snapshot(scope: string): { version: string; content: string } | undefined {

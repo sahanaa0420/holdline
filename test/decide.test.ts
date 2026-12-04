@@ -54,3 +54,10 @@ test("deny messages name their own rule and never claim 'outside the grant' for 
   assert.match(denyMessage(r5, ["private"], "timeout"), /Nobody answered/);
   for (const m of [denyMessage(r2, [...both]), denyMessage(r5, ["private"])]) assert.match(m, /Do not retry it/);
 });
+
+test("code review: deny entries match like grants (path prefixes and host wildcards)", async () => {
+  const { matches } = await import("../src/decide.ts");
+  assert.ok(matches("fs:/repo/secrets/key.pem", ["fs:/repo/secrets/"]));
+  assert.ok(matches("host:a.evil.com", ["host:*.evil.com"]));
+  assert.ok(!matches("local", ["fs:/repo/"]), "local is only granted, never matched by a pattern");
+});

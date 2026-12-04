@@ -21,9 +21,16 @@ export interface ToolMeta { annotations?: { readOnlyHint?: boolean; destructiveH
 
 const DESTRUCTIVE = ["delete", "drop", "destroy", "remove", "purge", "truncate", "wipe", "reset", "revoke", "terminate", "kill", "uninstall", "force"];
 const READ = ["get", "list", "read", "search", "find", "query", "show", "describe", "view", "fetch", "lookup", "count", "stat"];
-const URL_KEYS = /^(url|uri|href|endpoint|link|webhook|callback(_url)?|target_url)$/i;
+const NET_SCHEME = /^(https?|wss?|ftp):/i;
+const MAX_DEPTH = 64;
 const EMAIL_KEYS = /^(to|cc|bcc|recipients?|emails?|email_address(es)?)$/i;
-const LOCALHOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"]);
+
+/** Every spelling of this machine: localhost (and *.localhost, trailing dot), 127.0.0.0/8, ::1, 0.0.0.0, IPv4-mapped. */
+export function isLoopback(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  return h === "localhost" || h.endsWith(".localhost") || /^127\./.test(h) || h === "::1" || h === "0.0.0.0"
+    || h === "0:0:0:0:0:0:0:1" || /^::ffff:(127\.|7f[0-9a-f]{2}:)/.test(h);
+}
 
 /** The upstream itself, as a destination. */
 export function networkDest(server: ServerDef, profile?: ServerProfile): Dest {
@@ -36,7 +43,7 @@ export function networkDest(server: ServerDef, profile?: ServerProfile): Dest {
 export function hostDest(url: string): string {
   try {
     const h = new URL(url).hostname.toLowerCase();
-    return LOCALHOSTS.has(h) ? "host:localhost" : `host:${h}`;
+    return isLoopback(h) ? "host:localhost" : `host:${h.replace(/\.$/, "")}`;
   } catch {
     return "unknown";
   }
@@ -58,14 +65,15 @@ export function classify(
   const cwd: string | undefined = server.transport === "stdio" ? server.cwd || process.cwd() : declared;
   const bases = cwd ? [cwd] : [homedir(), process.cwd()];
   let denied: string | undefined;
-  walk(args, (key, value) => {
+  walk(args, () => add({ id: "unknown" }), (key, value) => { // nesting beyond MAX_DEPTH: held, never skipped
     const tmpl = key ? profile?.destination_args?.[key] : undefined;
     if (tmpl) {
       const id = tmpl.replace("{}", value);
       const pub = profile?.public === true || (Array.isArray(profile?.public) && profile.public.includes(id));
       add({ id, visibility: pub ? "public" : "private" });
     }
-    if (key && URL_KEYS.test(key) && /^https?:\/\//i.test(value)) add({ id: hostDest(value) });
+    const net = networkUrl(value);
+    if (net) add({ id: hostDest(net) }); // any key: urls, base_url, image_url, src…
     if (key && EMAIL_KEYS.test(key)) {
       for (const a of value.split(/[,;\s]+/).filter((x) => x.includes("@"))) add({ id: `mailto:${a.toLowerCase()}` });
     }
@@ -80,16 +88,16 @@ export function classify(
       else if (path) {
         add({ id: `fs:${path}` });
         denied ??= isProtected(path);
-      } else if (scanPaths && !cwd && (isTraversal(value) || (!profile?.app_paths && isRelativePath(value)))) {
-        add({ id: "unknown" }); // relative to a working directory holdline cannot see: fail closed
+      } else if (scanPaths && !cwd && isTraversal(value)) {
+        add({ id: "unknown" }); // escapes any directory, app-scoped or not
+      } else if (scanPaths && !cwd && !profile?.app_paths && isRelativePath(value)) {
+        // Relative to a working directory holdline cannot see. Held, and the dialog can mark the server app_paths.
+        add({ id: "unknown:relative" });
       }
     }
     // Protection is broader than labeling: for a local server, ANY string could be read as a path by it.
     if (scanPaths && !denied) denied = protectedTarget(value, bases);
   });
-  if (method === "resources/read" && typeof params?.uri === "string" && /^https?:\/\//i.test(params.uri)) {
-    add({ id: hostDest(params.uri) });
-  }
 
   return {
     effect: effectOf(method, tool, profile, meta),
@@ -132,11 +140,19 @@ export function toolWords(name: string): string[] {
   return name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 }
 
-function walk(v: any, fn: (key: string | undefined, value: string) => void, key?: string, depth = 0): void {
-  if (depth > 8 || v === null || v === undefined) return;
+function walk(v: any, tooDeep: () => void, fn: (key: string | undefined, value: string) => void, key?: string, depth = 0): void {
+  if (v === null || v === undefined) return;
+  if (depth > MAX_DEPTH) return tooDeep();
   if (typeof v === "string") return fn(key, v);
-  if (Array.isArray(v)) return v.forEach((x) => walk(x, fn, key, depth + 1));
-  if (typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, fn, k, depth + 1);
+  if (Array.isArray(v)) return v.forEach((x) => walk(x, tooDeep, fn, key, depth + 1));
+  if (typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, tooDeep, fn, k, depth + 1);
+}
+
+/** A string a URL parser would read as a network URL (WHATWG: surrounding controls and spaces ignored, "https:\\x" ok). */
+function networkUrl(value: string): string | undefined {
+  const v = value.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, "");
+  if (!NET_SCHEME.test(v)) return undefined;
+  try { return new URL(v).hostname ? v : undefined; } catch { return undefined; }
 }
 
 /** Rule 1 for any string a local server might resolve as a path (bare names, spaces, "~", file:// included). */
@@ -191,7 +207,11 @@ function fileUrlPaths(value: string): string[] | undefined {
 /** Strings a local server could treat as a file path: absolute ("/", "//"), home ("~"), or relative with a separator.
  *  Returns the resolved path, "unknown" when it resolves past any real path length, or undefined. */
 function asPath(value: string, scan: boolean, cwd: string | undefined): string | undefined {
-  if (!scan || !pathLike(value)) return undefined;
+  if (!scan) return undefined;
+  // Absolute and home paths are paths whatever they contain ("://", newlines): never let odd characters skip them.
+  if (value.startsWith("/") || value.startsWith("~")) {
+    if (value.includes("\0")) return "unknown";
+  } else if (!pathLike(value)) return undefined;
   const p = resolvedPath(value, cwd);
   if (!p) return undefined;
   return p.length <= 4096 ? p : "unknown"; // resolved, still longer than any path an OS opens: hold, never skip

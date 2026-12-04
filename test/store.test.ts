@@ -37,7 +37,8 @@ test("pins: first sight is trusted, a changed hash quarantines until accepted", 
   assert.equal(s.pin("srv", "t", "h1", "{}").status, "ok");
   assert.equal(s.pin("srv", "t", "h2", '{"d":2}').status, "quarantined");
   assert.equal(s.quarantined("srv").length, 1);
-  assert.equal(s.acceptPins("srv"), 1);
+  assert.equal(s.acceptPins("srv", [{ tool: "t", hash: "h-other" }]), 0, "a definition the person did not see is not accepted");
+  assert.equal(s.acceptPins("srv", [{ tool: "t", hash: "h2" }]), 1);
   assert.equal(s.getPin("srv", "t")?.hash, "h2");
 });
 

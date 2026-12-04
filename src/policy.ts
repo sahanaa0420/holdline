@@ -106,9 +106,10 @@ export function parsePolicy(content: string): PolicyDoc {
   return doc as PolicyDoc;
 }
 
-/** Make the live file the active policy. Only call after a person confirmed it. */
-export function confirmScope(store: Store, scope: Scope): void {
+/** Make the live file the active policy. Only call after a person confirmed exactly `shown`. */
+export function confirmScope(store: Store, scope: Scope, shown?: string): void {
   const live = existsSync(scope.file) ? readFileSync(scope.file, "utf8") : "";
+  if (shown !== undefined && live !== shown) throw new Error("the policy file changed after it was shown; nothing was activated");
   parsePolicy(live); // refuse to activate a file that does not parse
   store.saveSnapshot(scope.id, sha(live), live);
 }
@@ -116,6 +117,7 @@ export function confirmScope(store: Store, scope: Scope): void {
 /** Programmatic edit after a person clicked a dialog option: write the file and activate it in one step. */
 export function editScope(store: Store, scope: Scope, mutate: (doc: PolicyDoc) => void): void {
   const cur = readScope(store, scope);
+  if (cur.pending) throw new Error(`${scope.file} has edits waiting for confirmation (holdline policy confirm); not overwriting them`);
   const doc = parsePolicy(cur.activeContent);
   mutate(doc);
   const content = YAML.stringify(doc);
@@ -165,6 +167,15 @@ export function view(store: Store, root: string): PolicyView {
     version: sha(scopes.map((s) => s.version).join(",")),
     pending: scopes.filter((s) => s.pending).map((s) => s.scope.id),
   };
+}
+
+/** ${VAR} and ${VAR:-default} in command, args, env, url and headers, expanded from the environment as clients do. */
+export function expandVars(def: ServerDef, env: Record<string, string | undefined> = process.env): ServerDef {
+  const x = (v: string) => v.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (_, n: string, dflt?: string) => env[n] ?? dflt ?? "");
+  const map = (m?: Record<string, string>) => m && Object.fromEntries(Object.entries(m).map(([k, v]) => [k, x(v)]));
+  return def.transport === "stdio"
+    ? { ...def, command: x(def.command), args: (def.args ?? []).map(x), env: map(def.env), ...(def.cwd ? { cwd: x(def.cwd) } : {}) }
+    : { ...def, url: x(def.url), headers: map(def.headers) };
 }
 
 export function sha(s: string): string {

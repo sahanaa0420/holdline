@@ -63,7 +63,7 @@ async function mac(a: Ask): Promise<string | null> {
     "-e", "return item 1 of r",
     "-e", "end run",
     a.title, ...rest,
-  ], a.signal);
+  ], a.signal, a.timeoutSec);
   return pick ? pick : a.choices[0];
 }
 
@@ -87,14 +87,14 @@ async function kdialog(a: Ask): Promise<string | null> {
   if (res.code === 0) return ok ?? deny;
   if (res.code === 1 && third) {
     if (!rest.length) return third;
-    const pick = await run("kdialog", ["--title", a.title, "--combobox", "Allow how?", third, ...rest, "--default", third], a.signal);
+    const pick = await run("kdialog", ["--title", a.title, "--combobox", "Allow how?", third, ...rest, "--default", third], a.signal, a.timeoutSec);
     return pick || deny;
   }
   return deny;
 }
 
-function run(cmd: string, args: string[], signal?: AbortSignal): Promise<string | null> {
-  return runCode(cmd, args, signal).then((r) => (r && r.code === 0 ? r.out.trim() : null));
+function run(cmd: string, args: string[], signal?: AbortSignal, killAfterSec?: number): Promise<string | null> {
+  return runCode(cmd, args, signal, killAfterSec).then((r) => (r && r.code === 0 ? r.out.trim() : null));
 }
 
 function runCode(cmd: string, args: string[], signal?: AbortSignal, killAfterSec?: number): Promise<{ code: number; out: string } | null> {

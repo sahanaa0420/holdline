@@ -22,17 +22,32 @@ function backend(): "keychain" | "secret-tool" | "file" {
   return "file";
 }
 
+/**
+ * The master key. A new one is made only when the store says the key does not exist AND the vault is empty:
+ * a locked keychain, a dismissed access prompt or a missing Secret Service must never replace the key that
+ * encrypted existing secrets (that would make every one of them unreadable).
+ */
 function masterKey(): Buffer {
   const b = backend();
   const read = (): string | undefined => {
     try {
-      if (b === "keychain") return execFileSync("security", ["find-generic-password", "-s", SERVICE, "-a", ACCOUNT, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-      if (b === "secret-tool") return execFileSync("secret-tool", ["lookup", "service", SERVICE, "account", ACCOUNT], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || undefined;
+      if (b === "keychain") return execFileSync("security", ["find-generic-password", "-s", SERVICE, "-a", ACCOUNT, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+      if (b === "secret-tool") {
+        const v = execFileSync("secret-tool", ["lookup", "service", SERVICE, "account", ACCOUNT], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+        return v || undefined;
+      }
       return existsSync(keyFile()) ? readFileSync(keyFile(), "utf8").trim() : undefined;
-    } catch { return undefined; }
+    } catch (err: any) {
+      const notFound = b === "keychain" ? err?.status === 44 : b === "secret-tool" ? err?.status === 1 && !String(err?.stderr ?? "").trim() : false;
+      if (notFound) return undefined;
+      throw new Error(`cannot read the vault key from ${b === "keychain" ? "the macOS Keychain" : "the Secret Service"}: ${String(err?.stderr ?? err?.message ?? err).trim()}`);
+    }
   };
   const hex = read();
   if (hex && /^[0-9a-f]{64}$/.test(hex)) return Buffer.from(hex, "hex");
+  if (hex) throw new Error("the stored vault key is malformed; refusing to replace it");
+  const existing = Object.keys(load()).length;
+  if (existing) throw new Error(`the vault key is missing but the vault holds ${existing} secret(s); refusing to create a new key that cannot open them`);
   const key = randomBytes(32).toString("hex");
   if (b === "keychain") execFileSync("security", ["add-generic-password", "-U", "-s", SERVICE, "-a", ACCOUNT, "-w", key], { stdio: "ignore" });
   else if (b === "secret-tool") execFileSync("secret-tool", ["store", "--label=holdline vault", "service", SERVICE, "account", ACCOUNT], { input: key });
@@ -101,7 +116,8 @@ export function vaultify(prefix: string, map: Record<string, string> | undefined
   if (!map) return map;
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(map)) {
-    if (SECRET_NAME.test(k) && typeof v === "string" && v && !REF.test(v)) {
+    // ${VAR} references are not secrets: the client expands them from its environment, and so does holdline run.
+    if (SECRET_NAME.test(k) && typeof v === "string" && v && !REF.test(v) && !/\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}/.test(v)) {
       const name = `${prefix}.${k}`;
       setSecret(name, v);
       out[k] = `\${vault:${name}}`;

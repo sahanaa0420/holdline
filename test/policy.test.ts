@@ -58,3 +58,17 @@ test("editScope writes and activates in one step; deny entries subtract grants; 
   assert.equal(v.servers.docs?.local, true);
   assert.deepEqual(v.pending, []);
 });
+
+test("code review: confirm activates only the content shown; editScope never overwrites pending edits", async () => {
+  const { expandVars } = await import("../src/policy.ts");
+  const store = fresh();
+  mkdirSync(join(process.env.HOLDLINE_HOME!, "policy"), { recursive: true });
+  writeFileSync(globalScope().file, "grants: ['host:shown.example']\n");
+  const shownText = readScope(store, globalScope()).liveContent;
+  writeFileSync(globalScope().file, "grants: ['host:shown.example', 'host:*.evil.com']\n"); // changed while the dialog was open
+  assert.throws(() => confirmScope(store, globalScope(), shownText), /changed after it was shown/);
+  assert.throws(() => editScope(store, globalScope(), (d) => { d.grants = ["host:x"]; }), /waiting for confirmation/);
+  // ${VAR} expansion, as clients do it
+  const def = expandVars({ name: "s", transport: "stdio", command: "srv", args: ["--token", "${TOK}"], env: { A: "${MISSING:-fallback}" } }, { TOK: "t1" });
+  assert.deepEqual([(def as any).args, (def as any).env.A], [["--token", "t1"], "fallback"]);
+});

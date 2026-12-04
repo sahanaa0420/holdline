@@ -47,3 +47,18 @@ test("a server cannot pull another server's secret, or put a reference outside h
   assert.throws(() => resolveServerSecrets({ env: { T: "${vault:cc-user-github.GITHUB_TOKEN}" } }, "cc-user-githubx"), /its own secrets/, "a prefix-lookalike key is not the same server");
   assert.equal(resolveServerSecrets({ env: { T: "${vault:cc-user-github.GITHUB_TOKEN}" } }, "cc-user-github").env.T, "ghp_victim");
 });
+
+test("code review: a missing key never replaces itself while the vault holds secrets", async () => {
+  const { rmSync } = await import("node:fs");
+  process.env.HOLDLINE_HOME = mkdtempSync(join(tmpdir(), "holdline-test-vault-"));
+  setSecret("srv.TOKEN", "v1");
+  rmSync(join(process.env.HOLDLINE_HOME, "vault.key"));
+  assert.throws(() => setSecret("srv.OTHER", "v2"), /refusing to create a new key/);
+  assert.throws(() => resolveServerSecrets({ env: { T: "${vault:srv.TOKEN}" } }, "srv"), /refusing to create a new key/);
+});
+
+test("code review: ${VAR} references are not vaulted as secrets", () => {
+  process.env.HOLDLINE_HOME = mkdtempSync(join(tmpdir(), "holdline-test-vault-"));
+  assert.deepEqual(vaultify("k", { GITHUB_TOKEN: "${GITHUB_TOKEN}" }), { GITHUB_TOKEN: "${GITHUB_TOKEN}" });
+  assert.deepEqual(listSecrets(), []);
+});

@@ -66,7 +66,7 @@ Checked on 2026-12-03. Corrections are welcome.
 | [Peira MCP Security Proxy](https://github.com/Peira-Systems/MCP-Security-Proxy) | Session taint with approvals | yes | Commons Clause | 2026-10-06 | none found |
 | [SECBLOK/belay](https://github.com/SECBLOK/belay) | Hook and proxy blocking of risky commands and secret leaks | yes | AGPL-3.0 | 2026-12-01 | none found |
 | [agentgateway](https://github.com/agentgateway/agentgateway) | General MCP/A2A gateway with RBAC (not session-aware) | yes | Apache-2.0 | 2026-12-01 | n/a |
-| **holdline** | Session exposure + destination grants + human-only release | yes, local | Apache-2.0 | — | demo + 60 tests; benchmark in progress |
+| **holdline** | Session exposure + destination grants + human-only release | yes, local | Apache-2.0 | — | demo + 71 tests; benchmark in progress |
 
 The idea of tracking what a session has seen is not new: see CaMeL and FIDES for the research. holdline aims to be the one you can install in two minutes, understand in five, and trust because it tells you where it stops.
 

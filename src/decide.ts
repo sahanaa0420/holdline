@@ -41,11 +41,16 @@ export function decide(i: DecideInput): Decision {
   return { action: "allow", rule: 6, culprits: [], reason: "no exposure yet" };
 }
 
-/** Is a destination covered by any grant entry? `unknown` never is. */
+/** Is a destination covered by any grant entry? `unknown` never is; `local` always is. */
 export function granted(dest: string, grant: string[]): boolean {
-  if (dest === "unknown") return false;
+  if (dest === "unknown" || dest.startsWith("unknown:")) return false;
   if (dest === "local") return true;
-  for (const g of grant) {
+  return matches(dest, grant);
+}
+
+/** Pattern match shared by grants and deny lists: exact, fs prefix on a path boundary, host wildcard. */
+export function matches(dest: string, entries: string[]): boolean {
+  for (const g of entries) {
     if (g === dest) return true;
     if (g.startsWith("fs:") && g.endsWith("/") && dest.startsWith("fs:") && (dest + "/").startsWith(g)) return true;
     if (g.startsWith("host:*.") && dest.startsWith("host:") && dest.endsWith(g.slice("host:*".length))) return true;

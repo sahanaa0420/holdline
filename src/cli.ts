@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
@@ -11,7 +11,7 @@ import { claudeCodeStatus, claudeRunning, claudeSandboxOn, initClaudeCode, insta
 import { clientPid, onHook } from "./hook.ts";
 import { listSecrets, removeSecret, resolveServerSecrets, setSecret } from "./vault.ts";
 import { autoDeny, detect, osDialog, type DialogFn } from "./dialog.ts";
-import { confirmScope, dbPath, globalScope, holdlineHome, loadServers, projectScope, readScope, validRoot, type ServerDef } from "./policy.ts";
+import { confirmScope, expandVars, sha, dbPath, globalScope, holdlineHome, loadServers, projectScope, readScope, validRoot, type ServerDef } from "./policy.ts";
 import { runRelay } from "./relay.ts";
 import { Store } from "./store.ts";
 
@@ -47,7 +47,9 @@ async function confirm(dialog: DialogFn, message: string, yes: string): Promise<
 
 function upstreamTransport(def: ServerDef): Transport {
   if (def.transport === "stdio") {
-    return new StdioClientTransport({ command: def.command, args: def.args ?? [], env: { ...getDefaultEnvironment(), ...(def.env ?? {}) }, cwd: def.cwd, stderr: "inherit" });
+    // The client gave holdline its full environment; the server gets the same (AWS_PROFILE, HTTPS_PROXY…) plus its own.
+    const env = Object.fromEntries(Object.entries({ ...process.env, ...(def.env ?? {}) }).filter(([, v]) => v !== undefined)) as Record<string, string>;
+    return new StdioClientTransport({ command: def.command, args: def.args ?? [], env, cwd: def.cwd, stderr: "inherit" });
   }
   return new StreamableHTTPClientTransport(new URL(def.url), { requestInit: { headers: def.headers ?? {} } });
 }
@@ -61,7 +63,7 @@ async function main(): Promise<void> {
       if (!raw) { process.stderr.write(`holdline: unknown server "${name}". Run: holdline status\n`); process.exit(2); }
       let def: ServerDef;
       // The unique key (not the display name) names the server everywhere: profiles, pins, grants, dialogs.
-      try { def = { ...resolveServerSecrets(raw, name!), name: name! }; } catch (e) { process.stderr.write(`holdline: ${(e as Error).message}\n`); process.exit(2); }
+      try { def = { ...expandVars(resolveServerSecrets(raw, name!)), name: name! }; } catch (e) { process.stderr.write(`holdline: ${(e as Error).message}\n`); process.exit(2); }
       const store = new Store(dbPath());
       store.prune();
       const d = detect();
@@ -154,9 +156,13 @@ async function main(): Promise<void> {
       if (rest[0] === "path") return out(scope.file);
       if (rest[0] !== "confirm") { out(`${scope.id} (${scope.file})`); out(st.activeContent || "(empty)"); if (st.pending) out("\nThe file on disk differs and is NOT active. Confirm with: holdline policy confirm"); return; }
       if (!st.pending) return out("Nothing to confirm: the file on disk is already active.");
-      const ok = await confirm(osDialog, `Activate this policy for ${scope.id}?\n\n${st.liveContent.slice(0, 1500)}`, "Activate");
+      // The whole file goes to the terminal; the dialog names it by size and hash; exactly that content is activated.
+      const shownContent = st.liveContent;
+      const digest = sha(shownContent).slice(0, 12);
+      out(`--- ${scope.file} (${shownContent.split("\n").length} lines, sha256 ${digest}) ---\n${shownContent}\n--- end ---`);
+      const ok = await confirm(osDialog, `Activate the policy printed in your terminal for ${scope.id}?\n${shownContent.split("\n").length} lines, sha256 ${digest}.\n\n${shownContent.slice(0, 600)}${shownContent.length > 600 ? "\n…" : ""}`, "Activate");
       if (!ok) return out("Not activated.");
-      confirmScope(store, scope);
+      confirmScope(store, scope, shownContent);
       return out("Activated.");
     }
     case "pins": {
@@ -168,7 +174,8 @@ async function main(): Promise<void> {
         const items = q.filter((p) => p.server === servers);
         for (const p of items) out(`--- ${p.server}/${p.tool}\nbefore: ${p.def}\nafter:  ${p.pendingDef}\n`);
         const ok = await confirm(osDialog, `${servers} changed ${items.length} tool definition(s): ${items.map((p) => p.tool).join(", ")}.\nAccept the new definitions? (Diffs are printed in your terminal.)`, "Accept");
-        out(ok ? `Accepted ${store.acceptPins(servers)} tool(s) for ${servers}.` : `Kept ${servers} quarantined.`);
+        // Accept only the exact definitions printed above; anything that changed since stays quarantined.
+        out(ok ? `Accepted ${store.acceptPins(servers, items.map((p) => ({ tool: p.tool, hash: p.pendingHash })))} tool(s) for ${servers}.` : `Kept ${servers} quarantined.`);
       }
       return;
     }
