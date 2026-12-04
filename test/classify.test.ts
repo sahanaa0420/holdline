@@ -56,6 +56,16 @@ test("protected-path bypass attempts are caught: //, relative, mixed case, symli
   assert.equal(denied("just some note text"), undefined, "ordinary text is not a protected path");
 });
 
+test("localhost HTTP server: its cwd is unknown, so traversal is held and protection checks likely bases (security review)", () => {
+  const web: ServerDef = { name: "notes", transport: "http", url: "http://127.0.0.1:27123/mcp/" };
+  const c = (v: string, prof: object = { local: true }) => classify(web, prof as any, "tools/call", call("write", { path: v }));
+  assert.deepEqual(ids(c("notes/today.md")), ["local"], "app-relative paths pass without an fs destination");
+  assert.ok(ids(c("../../etc/passwd")).includes("unknown"), "traversal relative to an unknown cwd is held");
+  const home = process.env.HOLDLINE_HOME!;
+  assert.ok(c(home.slice(homedir().length + 1) + "/holdline.db").denied, "relative to a home-directory cwd is still protected");
+  assert.deepEqual(ids(c("../x.md", { local: true, cwd: "/srv/notes" })), ["fs:/srv/x.md", "local"], "a declared cwd resolves exactly");
+});
+
 test("a protected path is rule-1 denied", () => {
   const c = classify(stdio, { local: true }, "tools/call", call("write_file", { path: join(process.env.HOLDLINE_HOME!, "policy/global.yaml") }));
   assert.match(c.denied ?? "", /holdline's own state/);

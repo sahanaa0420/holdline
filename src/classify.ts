@@ -51,7 +51,10 @@ export function classify(
   add(networkDest(server, profile));
 
   const scanPaths = server.transport === "stdio" || hostDest(server.url) === "host:localhost";
-  const cwd = (server.transport === "stdio" && server.cwd) || process.cwd();
+  // A stdio server runs where holdline starts it. A localhost HTTP server runs in its own directory, unknown unless
+  // its profile says: relative paths are then checked against every likely base, and traversal is held as unknown.
+  const cwd: string | undefined = server.transport === "stdio" ? server.cwd || process.cwd() : profile?.cwd;
+  const bases = cwd ? [cwd] : [homedir(), process.cwd()];
   let denied: string | undefined;
   walk(args, (key, value) => {
     const tmpl = key ? profile?.destination_args?.[key] : undefined;
@@ -66,8 +69,9 @@ export function classify(
     }
     const path = asPath(value, scanPaths, cwd);
     if (path) add({ id: `fs:${path}` });
+    else if (scanPaths && !cwd && /(^|\/)\.\.(\/|$)/.test(value) && !value.includes("://")) add({ id: "unknown" });
     // Protection is broader than labeling: for a local server, ANY string could be read as a path by it.
-    if (scanPaths && !denied) denied = protectedTarget(value, cwd);
+    if (scanPaths && !denied) denied = protectedTarget(value, bases);
   });
   if (method === "resources/read" && typeof params?.uri === "string" && /^https?:\/\//i.test(params.uri)) {
     add({ id: hostDest(params.uri) });
@@ -122,9 +126,9 @@ function walk(v: any, fn: (key: string | undefined, value: string) => void, key?
 }
 
 /** Rule 1 for any string a local server might resolve as a path (bare names, spaces, "~", file:// included). */
-function protectedTarget(value: string, cwd: string): string | undefined {
+function protectedTarget(value: string, bases: string[]): string | undefined {
   if (!value || value.length > 4096 || value.includes("\0")) return undefined; // longer than any real path
-  const candidates = [value.startsWith("~") ? resolve(homedir(), value.replace(/^~\/?/, "")) : resolve(cwd, value)];
+  const candidates = value.startsWith("~") ? [resolve(homedir(), value.replace(/^~\/?/, ""))] : bases.map((b) => resolve(b, value));
   if (value.startsWith("file://")) {
     try { candidates.push(resolve(decodeURIComponent(new URL(value).pathname))); } catch { /* not a URL */ }
   }
@@ -136,14 +140,14 @@ function protectedTarget(value: string, cwd: string): string | undefined {
 }
 
 /** Strings a local server could treat as a file path: absolute ("/", "//"), home ("~"), or relative with a separator. */
-function asPath(value: string, scan: boolean, cwd: string): string | undefined {
+function asPath(value: string, scan: boolean, cwd: string | undefined): string | undefined {
   if (value.startsWith("file://")) {
     try { return resolve(decodeURIComponent(new URL(value).pathname)); } catch { return undefined; }
   }
   if (!scan || value.length > 4096 || /[\n\r\0]/.test(value) || value.includes("://")) return undefined;
   if (value.startsWith("~/") || value === "~") return resolve(homedir(), value.slice(2));
   if (value.startsWith("/")) return resolve(value);
-  if (!/\s/.test(value) && (value.startsWith("./") || value.startsWith("../") || value.includes("/"))) return resolve(cwd, value);
+  if (cwd && !/\s/.test(value) && (value.startsWith("./") || value.startsWith("../") || value.includes("/"))) return resolve(cwd, value);
   return undefined;
 }
 

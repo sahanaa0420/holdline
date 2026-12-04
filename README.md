@@ -110,7 +110,7 @@ Checked on 2026-12-03. Corrections are welcome.
 | [Peira MCP Security Proxy](https://github.com/Peira-Systems/MCP-Security-Proxy) | Session taint with approvals | yes | Commons Clause | 2026-10-06 | none found |
 | [SECBLOK/belay](https://github.com/SECBLOK/belay) | Hook and proxy blocking of risky commands and secret leaks | yes | AGPL-3.0 | 2026-12-01 | none found |
 | [agentgateway](https://github.com/agentgateway/agentgateway) | General MCP/A2A gateway with RBAC (not session-aware) | yes | Apache-2.0 | 2026-12-01 | n/a |
-| **holdline** | Session exposure + destination grants + human-only release | yes, local | Apache-2.0 | — | demo + 58 tests; benchmark in progress |
+| **holdline** | Session exposure + destination grants + human-only release | yes, local | Apache-2.0 | — | demo + 59 tests; benchmark in progress |
 
 The idea of tracking what a session has seen is not new: see CaMeL and FIDES for the research. holdline aims to be the one you can install in two minutes, understand in five, and trust because it tells you where it stops.
 
@@ -135,7 +135,7 @@ Run the tests with `npm test`.
 
 ## Status
 
-Early. Working today: the guard (stdio and Streamable HTTP servers), the demo, Claude Code setup with a journaled uninstall, the vault, tool pinning and hook mode, with 58 tests on macOS and Linux CI. Next: Cursor, Claude Desktop and Codex setup; OAuth for remote servers; adapters for GitHub, filesystem and fetch servers; a local timeline UI; replay of recorded sessions against a new policy; and a published benchmark. See [TODOS.md](TODOS.md) and the design doc.
+Early. Working today: the guard (stdio and Streamable HTTP servers), the demo, Claude Code setup with a journaled uninstall, the vault, tool pinning and hook mode, with 59 tests on macOS and Linux CI. Next: Cursor, Claude Desktop and Codex setup; OAuth for remote servers; adapters for GitHub, filesystem and fetch servers; a local timeline UI; replay of recorded sessions against a new policy; and a published benchmark. See [TODOS.md](TODOS.md) and the design doc.
 
 holdline grew out of MCP-Control-Plane, a private seven-service governance prototype built by [@sahanaa0420](https://github.com/sahanaa0420) and [@ShobikaAmarnath](https://github.com/ShobikaAmarnath). Its policy precedence, approvals and break-glass ideas live on here in about a fifth of the code (1,600 lines against 8,100).
 

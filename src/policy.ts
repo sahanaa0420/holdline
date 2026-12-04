@@ -66,6 +66,8 @@ export interface ServerProfile {
   /** Destinations this server writes to are public: all of them (true) or the listed ids. */
   public?: boolean | string[];
   read_tools?: string[];
+  /** Working directory of a localhost HTTP server, so relative paths it receives can be checked exactly. */
+  cwd?: string;
 }
 export interface PolicyDoc {
   grants?: string[];
