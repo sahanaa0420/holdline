@@ -69,12 +69,20 @@ export function classify(
     if (key && EMAIL_KEYS.test(key)) {
       for (const a of value.split(/[,;\s]+/).filter((x) => x.includes("@"))) add({ id: `mailto:${a.toLowerCase()}` });
     }
-    const path = asPath(value, scanPaths, cwd);
-    if (path) {
-      add({ id: `fs:${path}` });
-      denied ??= isProtected(path); // file:// included, whatever the server
+    const urls = fileUrlPaths(value);
+    if (urls) {
+      // file: URLs, whatever the server. One we cannot read confidently is held as unknown (fail closed).
+      if (!urls.length) add({ id: "unknown" });
+      for (const u of urls) { add({ id: `fs:${u}` }); denied ??= isProtected(u); }
+    } else {
+      const path = asPath(value, scanPaths, cwd);
+      if (path) {
+        add({ id: `fs:${path}` });
+        denied ??= isProtected(path);
+      } else if (scanPaths && !cwd && (isTraversal(value) || (!profile?.app_paths && isRelativePath(value)))) {
+        add({ id: "unknown" }); // relative to a working directory holdline cannot see: fail closed
+      }
     }
-    else if (scanPaths && !cwd && !profile?.app_paths && isRelativePath(value)) add({ id: "unknown" }); // fail closed
     // Protection is broader than labeling: for a local server, ANY string could be read as a path by it.
     if (scanPaths && !denied) denied = protectedTarget(value, bases);
   });
@@ -136,8 +144,7 @@ function protectedTarget(value: string, bases: string[]): string | undefined {
   const candidates = bases.map((b) => resolve(b, value)); // a server may resolve against its cwd whatever the prefix
   const home = tildePath(value);
   if (home) candidates.push(home);
-  const url = filePath(value);
-  if (url) candidates.push(url);
+  candidates.push(...(fileUrlPaths(value) ?? []));
   for (const c of candidates) {
     if (c.length > 4096) continue; // resolved (so "./././…" padding is already collapsed): no OS opens a longer path
     const hit = isProtected(c);
@@ -146,10 +153,18 @@ function protectedTarget(value: string, bases: string[]): string | undefined {
   return undefined;
 }
 
-/** A relative path a server could open from its own (unknown) working directory. */
+/** One line that could be a path: multi-line text (note bodies, file contents) is not treated as one. */
+const pathLike = (v: string) => v.length <= 4096 && !/[\n\r\0]/.test(v) && !v.includes("://");
+
+/** A relative path a server could open from its own (unknown) working directory. Spaces are allowed. */
 function isRelativePath(value: string): boolean {
-  return !value.includes("://") && !/[\s\0]/.test(value) && !value.startsWith("/") && !value.startsWith("~")
+  return pathLike(value) && !value.startsWith("/") && !value.startsWith("~")
     && (value.startsWith("./") || value.startsWith("../") || value.includes("/"));
+}
+
+/** A ".." segment: escapes any app-scoped directory, so it is held even for app_paths servers. */
+function isTraversal(value: string): boolean {
+  return pathLike(value) && /(^|\/)\.\.(\/|$)/.test(value);
 }
 
 /** "~" and "~/x" are this user's home; "~alice/x" is alice's (sibling of this home, as shells resolve it). */
@@ -159,21 +174,25 @@ function tildePath(value: string): string | undefined {
   return resolve(m[1] ? join(dirname(homedir()), m[1]) : homedir(), m[2] ?? "");
 }
 
-/** file: URLs parsed the way Node does (any case, percent-decoded). */
-function filePath(value: string): string | undefined {
+/**
+ * Every path a server might read from a file: URL, strict (Node's fileURLToPath) and lenient (decoded pathname,
+ * which accepts hosts and encoded slashes that the strict parser rejects). An empty list means unparseable.
+ */
+function fileUrlPaths(value: string): string[] | undefined {
   if (!/^file:/i.test(value)) return undefined;
-  try { return resolve(fileURLToPath(new URL(value))); } catch { return undefined; }
+  const out = new Set<string>();
+  try { out.add(resolve(fileURLToPath(new URL(value)))); } catch { /* strict parse rejected it */ }
+  try { out.add(resolve(decodeURIComponent(new URL(value).pathname))); } catch { /* not a URL at all */ }
+  return [...out];
 }
 
 /** Strings a local server could treat as a file path: absolute ("/", "//"), home ("~"), or relative with a separator. */
 function asPath(value: string, scan: boolean, cwd: string | undefined): string | undefined {
-  const url = filePath(value);
-  if (url) return url;
-  if (!scan || /[\n\r\0]/.test(value) || value.includes("://")) return undefined;
+  if (!scan || !pathLike(value)) return undefined;
   const home = tildePath(value);
   if (home) return home;
   if (value.startsWith("/")) return resolve(value);
-  if (cwd && !/\s/.test(value) && (value.startsWith("./") || value.startsWith("../") || value.includes("/"))) return resolve(cwd, value);
+  if (cwd && isRelativePath(value)) return resolve(cwd, value);
   return undefined;
 }
 

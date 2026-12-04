@@ -62,6 +62,9 @@ test("protected-path bypass attempts are caught: //, relative, mixed case, symli
   assert.ok(denied(`~${user}/` + home.slice(homedir().length + 1) + "/holdline.db"), "~user form");
   const remoteSrv: ServerDef = { name: "r", transport: "http", url: "https://mcp.example.com" };
   assert.ok(classify(remoteSrv, undefined, "tools/call", call("read", { uri: "file://" + home + "/holdline.db" })).denied, "file:// is checked for remote servers too");
+  assert.ok(classify(remoteSrv, undefined, "tools/call", call("read", { uri: "file://evilhost" + home + "/holdline.db" })).denied, "a file URL with a host (rejected by the strict parser) is read leniently");
+  assert.ok(classify(remoteSrv, undefined, "tools/call", call("read", { uri: "file:///" + home.slice(1).replace(/\//g, "%2F") + "%2Fholdline.db" })).denied, "encoded slashes are read leniently");
+  assert.ok(ids(classify(remoteSrv, undefined, "tools/call", call("read", { uri: "file://%zz" }))).includes("unknown"), "an unparseable file URL is held");
 });
 
 test("localhost HTTP server: its cwd is unknown, so traversal is held and protection checks likely bases (security review)", () => {
@@ -69,6 +72,9 @@ test("localhost HTTP server: its cwd is unknown, so traversal is held and protec
   const c = (v: string, prof: object = { local: true }) => classify(web, prof as any, "tools/call", call("write", { path: v }));
   assert.ok(ids(c("notes/today.md")).includes("unknown"), "relative path with an unknown cwd fails closed (security review)");
   assert.deepEqual(ids(c("notes/today.md", { local: true, app_paths: true })), ["local"], "a server declared app_paths (e.g. a vault) passes");
+  assert.ok(ids(c("../../.ssh/id_rsa", { local: true, app_paths: true })).includes("unknown"), "traversal is held even for app_paths servers");
+  assert.ok(ids(c("My Documents/secret plan.txt")).includes("unknown"), "relative paths with spaces fail closed too");
+  assert.deepEqual(ids(c("line one ../x\nline two", { local: true, app_paths: true })), ["local"], "multi-line text (a note body) is not treated as a path");
   assert.ok(ids(c("notes/today.md", { local: true, cwd: "relative/dir" })).includes("unknown"), "a non-absolute cwd is ignored");
   assert.ok(ids(c("../../etc/passwd")).includes("unknown"), "traversal relative to an unknown cwd is held");
   const home = process.env.HOLDLINE_HOME!;
