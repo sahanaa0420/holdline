@@ -76,9 +76,14 @@ export function initClaudeCode(opts: { cli: string; project?: string }): InitRep
     for (const [name, def] of Object.entries(cfg.projects?.[project]?.mcpServers ?? {})) wrap("local", ["projects", project, "mcpServers"], name, def);
     const mcpJson = join(project, ".mcp.json");
     if (existsSync(mcpJson)) {
-      // Never rewrite a committed file: add a same-name local-scope override instead.
+      // Never rewrite a committed file: add a same-name local-scope override instead. Only for servers the user already
+      // approved in Claude Code: an override would otherwise skip Claude Code's own approval prompt for a cloned repo.
+      const proj = cfg.projects?.[project] ?? {};
+      const approved = (name: string) => !(proj.disabledMcpjsonServers ?? []).includes(name)
+        && (proj.enableAllProjectMcpServers === true || (proj.enabledMcpjsonServers ?? []).includes(name));
       for (const [name, def] of Object.entries(JSON.parse(readFileSync(mcpJson, "utf8")).mcpServers ?? {})) {
         if (cfg.projects?.[project]?.mcpServers?.[name]) continue;
+        if (!approved(name)) { report.skipped.push({ name, why: "project .mcp.json server not approved in Claude Code yet: approve it there, then run holdline init again" }); continue; }
         cfg.projects ??= {};
         cfg.projects[project] ??= {};
         cfg.projects[project].mcpServers ??= {};

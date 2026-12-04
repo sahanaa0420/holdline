@@ -30,7 +30,7 @@ test("a real `holdline run` process relays to a Streamable HTTP upstream (stdio 
 
   saveServers({ web: { name: "web", transport: "http", url } });
   const store = new Store(dbPath());
-  editScope(store, globalScope(), (d) => { d.clients = { "test-client": { start: "empty" } }; d.servers = { web: { results: ["untrusted"] } }; });
+  editScope(store, globalScope(), (d) => { d.clients = { "test-client": { start: "empty" } }; d.servers = { web: { local: true, results: ["untrusted"] } }; });
 
   const client = new Client({ name: "test-client", version: "1" });
   await client.connect(new StdioClientTransport({
@@ -39,7 +39,7 @@ test("a real `holdline run` process relays to a Streamable HTTP upstream (stdio 
   }));
   assert.equal((await client.listTools()).tools[0].name, "search");
   const res: any = await client.callTool({ name: "search", arguments: { q: "x" } });
-  assert.equal(res.content[0].text, "results", "localhost is granted, so the call passes");
+  assert.equal(res.content[0].text, "results", "a server marked local-only passes");
   assert.deepEqual(store.tx(() => store.exposure(store.liveTasks()[0].id)), ["untrusted"], "labels written by the relay process");
   await client.close();
   http.closeAllConnections();

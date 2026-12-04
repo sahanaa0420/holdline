@@ -25,6 +25,29 @@ test("local-only keeps file paths as destinations (outside voice #4)", () => {
   assert.deepEqual(ids(classify(stdio, { local: true }, "tools/call", call("w", { p: "~/notes/a.md" }))), [`fs:${join(homedir(), "notes/a.md")}`, "local"]);
 });
 
+test("a localhost HTTP upstream is its own destination, like a stdio one (security review)", () => {
+  const local: ServerDef = { name: "notes", transport: "http", url: "http://127.0.0.1:27123/mcp/" };
+  assert.deepEqual(ids(classify(local, undefined, "tools/call", call("x", {}))), ["upstream:notes"]);
+  assert.deepEqual(ids(classify(local, { local: true }, "tools/call", call("x", {}))), ["local"]);
+});
+
+test("protected-path bypass attempts are caught: //, relative, mixed case, symlink (security review)", async () => {
+  const { mkdirSync, mkdtempSync, symlinkSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const home = process.env.HOLDLINE_HOME!;
+  mkdirSync(home, { recursive: true });
+  const work = mkdtempSync(join(tmpdir(), "holdline-test-cwd-"));
+  const srv: ServerDef = { name: "files", transport: "stdio", command: "x", cwd: work };
+  const denied = (v: string) => classify(srv, { local: true }, "tools/call", call("write_file", { path: v })).denied;
+  assert.ok(denied("/" + home), "leading // is the same path");
+  const rel = join("..".repeat(1), ...Array(work.split("/").length).fill("..")).replace(/^\.\.\/?/, "");
+  assert.ok(denied(join(rel, home.slice(1), "holdline.db")), "relative path resolved against the server's cwd");
+  if (process.platform === "darwin") assert.ok(denied(home.toUpperCase() + "/holdline.db"), "case-insensitive filesystem");
+  symlinkSync(home, join(work, "innocent"));
+  assert.ok(denied(join(work, "innocent", "holdline.db")), "symlink into holdline's home");
+  assert.equal(denied("notes/today.md"), undefined, "an ordinary relative path is fine");
+});
+
 test("a protected path is rule-1 denied", () => {
   const c = classify(stdio, { local: true }, "tools/call", call("write_file", { path: join(process.env.HOLDLINE_HOME!, "policy/global.yaml") }));
   assert.match(c.denied ?? "", /holdline's own state/);

@@ -19,10 +19,26 @@ export function protectedPaths(): string[] {
   return [holdlineHome() + sep];
 }
 export function isProtected(path: string): string | undefined {
-  const p = resolve(path);
-  if (protectedPaths().some((d) => (p + sep).startsWith(d))) return `${p} is holdline's own state`;
-  if (basename(p) === "holdline.yaml") return `${p} is a holdline policy file`;
+  const p = canonicalPath(path);
+  if (protectedPaths().some((d) => (p + sep).startsWith(canonicalPath(d) + sep))) return `${path} is holdline's own state`;
+  if (basename(p) === "holdline.yaml") return `${path} is a holdline policy file`;
   return undefined;
+}
+
+/** Real path (symlinks resolved through the nearest existing ancestor), case-folded where the filesystem usually is. */
+export function canonicalPath(path: string): string {
+  let p = resolve(path);
+  let rest = "";
+  for (;;) {
+    try { p = realpathSync(p); break; } catch {
+      const parent = dirname(p);
+      if (parent === p) break;
+      rest = join(basename(p), rest);
+      p = parent;
+    }
+  }
+  const full = rest ? join(p, rest) : p;
+  return process.platform === "darwin" || process.platform === "win32" ? full.toLowerCase() : full;
 }
 
 // ---- servers (the original definitions init moved out of client configs)
@@ -128,7 +144,7 @@ export interface PolicyView {
 }
 
 export function defaultGrant(root: string): string[] {
-  return [...(root ? [`fs:${root}/`] : []), "local", "host:localhost"];
+  return [...(root ? [`fs:${root}/`] : []), "local"];
 }
 
 /** Effective policy for a project root (default grant + global + project). Task grants are added by the caller inside its transaction. */

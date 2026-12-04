@@ -60,7 +60,8 @@ async function main(): Promise<void> {
       const raw = name ? loadServers()[name] : undefined;
       if (!raw) { process.stderr.write(`holdline: unknown server "${name}". Run: holdline status\n`); process.exit(2); }
       let def: ServerDef;
-      try { def = resolveServerSecrets(raw, name!); } catch (e) { process.stderr.write(`holdline: ${(e as Error).message}\n`); process.exit(2); }
+      // The unique key (not the display name) names the server everywhere: profiles, pins, grants, dialogs.
+      try { def = { ...resolveServerSecrets(raw, name!), name: name! }; } catch (e) { process.stderr.write(`holdline: ${(e as Error).message}\n`); process.exit(2); }
       const store = new Store(dbPath());
       store.prune();
       const d = detect();

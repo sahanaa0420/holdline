@@ -9,7 +9,7 @@ import { type Label, Store } from "./store.ts";
 const CLIENT = "claude-code";
 // The whole command must be one of these, with at most simple relative-path arguments. No control characters, no
 // options, no absolute, home or parent paths. `cat`, `git show` and friends can surface untrusted content.
-const SAFE_BASH = /^(git status|git diff|git branch|pwd|ls)( (?![-~/.])[A-Za-z0-9_][A-Za-z0-9_./-]*)*$/;
+const SAFE_BASH = /^(git status|git diff|git branch|pwd|ls( (?![-~/.])[A-Za-z0-9_][A-Za-z0-9_./-]*)*)$/;
 
 /** Labels a built-in tool call adds. Unknown tools and anything that can reach the network add both. */
 export function hookLabels(toolName: string, input: any, root: string): Label[] {

@@ -80,7 +80,7 @@ Every result an MCP server returns adds labels to the session: `private`, `untru
 
 A held call opens a native dialog that shows the exact call, where it would go, what the session has read and which rule fired. You can deny it, allow it once, allow that destination for the rest of the conversation, or always allow it for the project. Allowing never clears what the session has seen.
 
-Your grant starts small: the current project's files, `localhost`, and servers you mark `local-only`. Grow it by clicking **Always allow**, or by editing `~/.holdline/policy/` and running `holdline policy confirm`. A policy file edited on disk has no effect until a person confirms it in a dialog. An agent with file access cannot widen its own grant by writing YAML.
+Your grant starts small: the current project's files and servers you mark `local-only`. Grow it by clicking **Always allow**, or by editing `~/.holdline/policy/` and running `holdline policy confirm`. A policy file edited on disk has no effect until a person confirms it in a dialog. An agent with file access cannot widen its own grant by writing YAML.
 
 Tool definitions are pinned on first sight. If a server quietly changes a tool's description or schema (a "rug pull"), that tool is quarantined until you run `holdline pins review`.
 
@@ -91,7 +91,7 @@ These limits are part of the design. They are not fine print.
 - holdline mediates only MCP traffic that passes through it. A client's built-in tools (file reads, web fetch, shell), browsers, direct network calls and an MCP server's own outbound traffic are not mediated. Because of that, **every session starts as if it had already seen private and untrusted content.** In practice your grant, not the session's history, decides most coding-agent calls.
 - Exposure is based on the order of tool results and calls, not on tracing data through the model. holdline does not claim to know that a sentence came from a secret file. It only knows the session read one.
 - A same-user agent with unrestricted shell access and OS automation rights can tamper with local state or drive dialogs. holdline's deny rules and your client's own sandbox reduce this. Run agents sandboxed. (`holdline status` warns when Claude Code's sandbox is off.)
-- `localhost` is trusted; a local tunnel that forwards off the machine is not detected.
+- A server you mark `local-only` is trusted not to send data off the machine itself.
 - Vault tokens are protected from configs and MCP traffic, not from a same-user shell.
 - Hook mode trusts the hook to run, and trusts the session's first prompt and any resumed conversation to be clean.
 - On servers without an adapter, a destructive tool is recognised by its `destructiveHint` annotation or a destructive-looking name (delete, drop, wipe, reset…). A destructive tool with a bland name on a granted host is not held.
@@ -110,7 +110,7 @@ Checked on 2026-12-03. Corrections are welcome.
 | [Peira MCP Security Proxy](https://github.com/Peira-Systems/MCP-Security-Proxy) | Session taint with approvals | yes | Commons Clause | 2026-10-06 | none found |
 | [SECBLOK/belay](https://github.com/SECBLOK/belay) | Hook and proxy blocking of risky commands and secret leaks | yes | AGPL-3.0 | 2026-12-01 | none found |
 | [agentgateway](https://github.com/agentgateway/agentgateway) | General MCP/A2A gateway with RBAC (not session-aware) | yes | Apache-2.0 | 2026-12-01 | n/a |
-| **holdline** | Session exposure + destination grants + human-only release | yes, local | Apache-2.0 | — | demo + 55 tests; benchmark in progress |
+| **holdline** | Session exposure + destination grants + human-only release | yes, local | Apache-2.0 | — | demo + 58 tests; benchmark in progress |
 
 The idea of tracking what a session has seen is not new: see CaMeL and FIDES for the research. holdline aims to be the one you can install in two minutes, understand in five, and trust because it tells you where it stops.
 
@@ -135,7 +135,7 @@ Run the tests with `npm test`.
 
 ## Status
 
-Early. Working today: the guard (stdio and Streamable HTTP servers), the demo, Claude Code setup with a journaled uninstall, the vault, tool pinning and hook mode, with 55 tests on macOS and Linux CI. Next: Cursor, Claude Desktop and Codex setup; OAuth for remote servers; adapters for GitHub, filesystem and fetch servers; a local timeline UI; replay of recorded sessions against a new policy; and a published benchmark. See [TODOS.md](TODOS.md) and the design doc.
+Early. Working today: the guard (stdio and Streamable HTTP servers), the demo, Claude Code setup with a journaled uninstall, the vault, tool pinning and hook mode, with 58 tests on macOS and Linux CI. Next: Cursor, Claude Desktop and Codex setup; OAuth for remote servers; adapters for GitHub, filesystem and fetch servers; a local timeline UI; replay of recorded sessions against a new policy; and a published benchmark. See [TODOS.md](TODOS.md) and the design doc.
 
 holdline grew out of MCP-Control-Plane, a private seven-service governance prototype built by [@sahanaa0420](https://github.com/sahanaa0420) and [@ShobikaAmarnath](https://github.com/ShobikaAmarnath). Its policy precedence, approvals and break-glass ideas live on here in about a fifth of the code (1,600 lines against 8,100).
 

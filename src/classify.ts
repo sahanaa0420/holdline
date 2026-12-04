@@ -28,7 +28,8 @@ const LOCALHOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"]
 export function networkDest(server: ServerDef, profile?: ServerProfile): Dest {
   if (profile?.local) return { id: "local" };
   if (server.transport === "stdio") return { id: `upstream:${server.name}` };
-  return { id: hostDest(server.url) };
+  const host = hostDest(server.url);
+  return { id: host === "host:localhost" ? `upstream:${server.name}` : host };
 }
 
 export function hostDest(url: string): string {
@@ -50,6 +51,7 @@ export function classify(
   add(networkDest(server, profile));
 
   const scanPaths = server.transport === "stdio" || hostDest(server.url) === "host:localhost";
+  const cwd = (server.transport === "stdio" && server.cwd) || process.cwd();
   let denied: string | undefined;
   walk(args, (key, value) => {
     const tmpl = key ? profile?.destination_args?.[key] : undefined;
@@ -62,7 +64,7 @@ export function classify(
     if (key && EMAIL_KEYS.test(key)) {
       for (const a of value.split(/[,;\s]+/).filter((x) => x.includes("@"))) add({ id: `mailto:${a.toLowerCase()}` });
     }
-    const path = asPath(value, scanPaths);
+    const path = asPath(value, scanPaths, cwd);
     if (path) {
       add({ id: `fs:${path}` });
       denied ??= isProtected(path);
@@ -120,13 +122,15 @@ function walk(v: any, fn: (key: string | undefined, value: string) => void, key?
   if (typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, fn, k, depth + 1);
 }
 
-function asPath(value: string, scan: boolean): string | undefined {
+/** Strings a local server could treat as a file path: absolute ("/", "//"), home ("~"), or relative with a separator. */
+function asPath(value: string, scan: boolean, cwd: string): string | undefined {
   if (value.startsWith("file://")) {
-    try { return resolve(new URL(value).pathname); } catch { return undefined; }
+    try { return resolve(decodeURIComponent(new URL(value).pathname)); } catch { return undefined; }
   }
-  if (!scan || value.length > 4096 || /[\n\r\0]/.test(value)) return undefined;
+  if (!scan || value.length > 4096 || /[\n\r\0]/.test(value) || value.includes("://")) return undefined;
   if (value.startsWith("~/") || value === "~") return resolve(homedir(), value.slice(2));
-  if (value.startsWith("/") && !value.startsWith("//")) return resolve(value);
+  if (value.startsWith("/")) return resolve(value);
+  if (!/\s/.test(value) && (value.startsWith("./") || value.startsWith("../") || value.includes("/"))) return resolve(cwd, value);
   return undefined;
 }
 
