@@ -149,9 +149,12 @@ test("code review: URLs under any key and in WHATWG-tolerated forms are destinat
 });
 
 test("code review: loopback in every spelling is localhost", () => {
-  for (const u of ["http://127.0.0.2/", "http://localhost./", "http://[::ffff:127.0.0.1]/", "http://api.localhost/", "http://[::1]:8080/"]) {
+  for (const u of ["http://127.0.0.2/", "http://localhost./", "http://[::ffff:127.0.0.1]/", "http://[::1]:8080/", "http://2130706433/", "http://0x7f.1/"]) {
     assert.equal(hostDest(u), "host:localhost", u);
   }
+  // DNS names are never loopback, however they look (security review):
+  assert.equal(hostDest("http://127.evil.com/"), "host:127.evil.com");
+  assert.equal(hostDest("http://api.localhost/"), "host:api.localhost");
   assert.equal(hostDest("http://128.0.0.1/"), "host:128.0.0.1");
 });
 

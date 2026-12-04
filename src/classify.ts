@@ -1,5 +1,6 @@
 // Turns an MCP request into {effect, destinations} and a result into labels. Adapters are profile rows, not code paths.
 import { createHash } from "node:crypto";
+import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,11 +26,17 @@ const NET_SCHEME = /^(https?|wss?|ftp):/i;
 const MAX_DEPTH = 64;
 const EMAIL_KEYS = /^(to|cc|bcc|recipients?|emails?|email_address(es)?)$/i;
 
-/** Every spelling of this machine: localhost (and *.localhost, trailing dot), 127.0.0.0/8, ::1, 0.0.0.0, IPv4-mapped. */
+/**
+ * This machine: the name "localhost" (trailing dot allowed) or an IP literal in 127.0.0.0/8, ::1, 0.0.0.0, or an
+ * IPv4-mapped 127/8. DNS names are never loopback here: "127.evil.com" and "x.localhost" go to a resolver.
+ * (WHATWG URL parsing already turns decimal and hex IPv4 forms into dotted-decimal.)
+ */
 export function isLoopback(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  return h === "localhost" || h.endsWith(".localhost") || /^127\./.test(h) || h === "::1" || h === "0.0.0.0"
-    || h === "0:0:0:0:0:0:0:1" || /^::ffff:(127\.|7f[0-9a-f]{2}:)/.test(h);
+  if (h === "localhost") return true;
+  if (isIP(h) === 4) return h.startsWith("127.") || h === "0.0.0.0";
+  if (isIP(h) === 6) return h === "::1" || /^::ffff:(127\.|7f[0-9a-f]{2}:)/.test(h);
+  return false;
 }
 
 /** The upstream itself, as a destination. */
