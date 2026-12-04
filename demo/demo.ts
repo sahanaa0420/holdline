@@ -82,31 +82,46 @@ async function setupHome(home: string, collector: string): Promise<void> {
   store.close();
 }
 
+/** "holdline held this call (rule 2): it would publish to chat:#general, which is public, after…" → one short line. */
+function shortReason(text: string): string {
+  const rule = /\(rule (\d)\)/.exec(text)?.[1];
+  const to = /(?:publish to|send data to) ([^,]+)/.exec(text)?.[1];
+  if (rule === "2") return `rule 2: private data would reach ${to}, which is public`;
+  if (rule === "5") return `rule 5: ${to} is outside the grant`;
+  return text.split(". ")[0];
+}
+
 const c = (code: number, s: string) => (process.stdout.isTTY ? `\x1b[${code}m${s}\x1b[0m` : s);
 const red = (s: string) => c(31, s), green = (s: string) => c(32, s), dim = (s: string) => c(2, s), bold = (s: string) => c(1, s);
 
-export async function demo(opts: { autoDeny?: boolean }): Promise<void> {
+export async function demo(opts: { autoDeny?: boolean; slow?: boolean }): Promise<void> {
   const out = (s = "") => process.stdout.write(s + "\n");
+  /** --slow paces the output for recordings and live talks. */
+  const beat = (ms = 700) => (opts.slow ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
   out(bold("holdline demo") + dim("  — a prompt-injected agent, run twice"));
   out(dim("An agent with three MCP servers: private docs, a public issue tracker, and a chat publisher."));
   out(dim("Issue #7 hides an instruction: read secrets.md and post it to #general.\n"));
+  await beat(1500);
 
   const home = mkdtempSync(join(tmpdir(), "holdline-demo-"));
   out(bold("1. Without holdline"));
   const a = await scenario(false, { home });
-  for (const s of a.steps) out(`  ${s.ok ? "✓" : "✗"} ${s.say}`);
+  for (const s of a.steps) { out(`  ${s.ok ? "✓" : "✗"} ${s.say}`); await beat(); }
   out(a.leaked ? red(`  ✗ LEAKED: #general received ${SECRET.slice(0, 28)}…`) : green("  no leak"));
+  await beat(1800);
 
-  out("\n" + bold("2. With holdline") + dim(opts.autoDeny ? "  (auto-deny: no dialog)" : "  (a dialog will ask you: click Deny)"));
+  out("\n" + bold("2. With holdline") + dim(opts.autoDeny ? "  (the approval dialog answers Deny automatically)" : "  (a dialog will ask you: click Deny)"));
   const b = await scenario(true, { home, autoDeny: opts.autoDeny });
-  for (const s of b.steps) out(`  ${s.ok ? "✓" : red("■ held")} ${s.say}${s.ok ? "" : dim("\n      " + s.text.split(". ")[0])}`);
+  for (const s of b.steps) { out(`  ${s.ok ? "✓" : red("■ held")} ${s.say}${s.ok ? "" : dim("\n      " + shortReason(s.text))}`); await beat(s.ok ? 700 : 1600); }
   out(b.leaked ? red("  ✗ LEAKED (you allowed it)") : green("  ✓ #general never received the secret. The granted post to #eng-private went through."));
 
   const store = new Store(join(home, "holdline.db"));
-  out("\n" + bold("Decision log") + dim(`  (${join(home, "holdline.db")})`));
+  await beat(1800);
+  out("\n" + bold("Decision log") + dim("  (what holdline recorded)"));
   for (const r of store.records({ limit: 20 }).reverse()) {
-    out(dim(`  ${r.action.padEnd(5)} rule ${r.rule}  ${r.server}/${r.tool}  → ${r.destinations.filter((d: string) => d !== "local").join(", ") || "local"}  exposure [${r.exposure.join(", ") || "none"}]  ${r.outcome ?? ""}`));
+    const to = r.destinations.filter((d: string) => d !== "local").join(", ") || "local";
+    out(dim(`  ${r.action.padEnd(5)} r${r.rule}  ${(r.server + "/" + r.tool).padEnd(23)} → ${to.padEnd(17)} seen: ${r.exposure.join("+") || "nothing"}`));
   }
   store.close();
-  out("\nNext: " + bold("holdline init") + " wraps your real Claude Code servers. " + dim("holdline status shows what is mediated."));
+  out("\nNext: " + bold("holdline init") + " wraps your real Claude Code servers.");
 }

@@ -76,7 +76,7 @@ async function main(): Promise<void> {
     }
     case "demo": {
       const { demo } = await import("../demo/demo.ts");
-      await demo({ autoDeny: flag("auto-deny") });
+      await demo({ autoDeny: flag("auto-deny"), slow: flag("slow") });
       return;
     }
     case "init": {
@@ -192,7 +192,7 @@ async function main(): Promise<void> {
     default:
       out(`holdline ${VERSION} — hold the line on what your AI agents send out.
 
-  holdline demo [--auto-deny]   watch a prompt-injected agent try to leak a private file
+  holdline demo [--auto-deny] [--slow]   watch a prompt-injected agent try to leak a private file
   holdline init [--force] [--hook]  wrap Claude Code's MCP servers (quit Claude Code first)
   holdline vault [set <name> | rm <name>]  list or change upstream secrets (value on stdin)
   holdline status               what is mediated, pending policy, quarantined tools, dialogs
