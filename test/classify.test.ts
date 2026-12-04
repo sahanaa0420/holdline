@@ -74,6 +74,9 @@ test("localhost HTTP server: its cwd is unknown, so traversal is held and protec
   assert.deepEqual(ids(c("notes/today.md", { local: true, app_paths: true })), ["local"], "a server declared app_paths (e.g. a vault) passes");
   assert.ok(ids(c("../../.ssh/id_rsa", { local: true, app_paths: true })).includes("unknown"), "traversal is held even for app_paths servers");
   assert.ok(ids(c("My Documents/secret plan.txt")).includes("unknown"), "relative paths with spaces fail closed too");
+  assert.ok(ids(c("./".repeat(3000) + "../.ssh/id_rsa", { local: true, app_paths: true })).includes("unknown"), "padding past 4096 chars cannot skip the traversal check");
+  const pad = classify({ name: "f", transport: "stdio", command: "x", cwd: "/work" }, { local: true }, "tools/call", call("w", { path: "./".repeat(3000) + "../etc/passwd" }));
+  assert.ok(ids(pad).includes("fs:/etc/passwd"), "a padded relative path is labeled by its resolved form");
   assert.deepEqual(ids(c("line one ../x\nline two", { local: true, app_paths: true })), ["local"], "multi-line text (a note body) is not treated as a path");
   assert.ok(ids(c("notes/today.md", { local: true, cwd: "relative/dir" })).includes("unknown"), "a non-absolute cwd is ignored");
   assert.ok(ids(c("../../etc/passwd")).includes("unknown"), "traversal relative to an unknown cwd is held");

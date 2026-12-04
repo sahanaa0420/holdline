@@ -76,7 +76,8 @@ export function classify(
       for (const u of urls) { add({ id: `fs:${u}` }); denied ??= isProtected(u); }
     } else {
       const path = asPath(value, scanPaths, cwd);
-      if (path) {
+      if (path === "unknown") add({ id: "unknown" });
+      else if (path) {
         add({ id: `fs:${path}` });
         denied ??= isProtected(path);
       } else if (scanPaths && !cwd && (isTraversal(value) || (!profile?.app_paths && isRelativePath(value)))) {
@@ -154,7 +155,8 @@ function protectedTarget(value: string, bases: string[]): string | undefined {
 }
 
 /** One line that could be a path: multi-line text (note bodies, file contents) is not treated as one. */
-const pathLike = (v: string) => v.length <= 4096 && !/[\n\r\0]/.test(v) && !v.includes("://");
+// No length cap here: "./././…" padding collapses on resolve, so any limit applies to resolved paths only.
+const pathLike = (v: string) => !/[\n\r\0]/.test(v) && !v.includes("://");
 
 /** A relative path a server could open from its own (unknown) working directory. Spaces are allowed. */
 function isRelativePath(value: string): boolean {
@@ -186,9 +188,16 @@ function fileUrlPaths(value: string): string[] | undefined {
   return [...out];
 }
 
-/** Strings a local server could treat as a file path: absolute ("/", "//"), home ("~"), or relative with a separator. */
+/** Strings a local server could treat as a file path: absolute ("/", "//"), home ("~"), or relative with a separator.
+ *  Returns the resolved path, "unknown" when it resolves past any real path length, or undefined. */
 function asPath(value: string, scan: boolean, cwd: string | undefined): string | undefined {
   if (!scan || !pathLike(value)) return undefined;
+  const p = resolvedPath(value, cwd);
+  if (!p) return undefined;
+  return p.length <= 4096 ? p : "unknown"; // resolved, still longer than any path an OS opens: hold, never skip
+}
+
+function resolvedPath(value: string, cwd: string | undefined): string | undefined {
   const home = tildePath(value);
   if (home) return home;
   if (value.startsWith("/")) return resolve(value);
