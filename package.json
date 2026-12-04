@@ -1,6 +1,6 @@
 {
   "name": "holdline",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "description": "Hold the line on what your AI agents send out. A local MCP wrapper that holds outbound tool calls after an agent reads private or untrusted content, until a person approves them.",
   "keywords": [
     "mcp",
